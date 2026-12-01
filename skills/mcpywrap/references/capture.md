@@ -13,6 +13,8 @@ Windows 和 macOS 使用相同命令。远程将 --local 替换成 --remote <Win
 
 不占用前台的任务保留 --background-only。后台启动的会话会强制仅后台捕获。普通前台会话的 Windows 默认截图可能从 WGC 后台捕获回退可见窗口；后台捕获失败时不能移除该参数、激活游戏或用前台截图冒充后台结果。
 
+Windows 如需在跨虚拟桌面隐藏窗口或桌面锁屏期间免移窗截图，可显式指定 `--capture-backend gl`（仅进程内 OpenGL 帧缓冲采集，返回 `capture=opengl-framebuffer`）或 `--capture-backend auto`（优先 OpenGL，未锁屏且失败时回退原 WGC 路径）。默认 `default` 保持无注入行为不变；该能力为可选 opt-in，仅面向受管 OpenGL 开发引擎进程，会话停止时自动卸载。
+
 macOS 需要目标实例的运行包支持 `screenshot_protocol=1`，用 `runtime capabilities --session <sid> --json` 的 screenshot 状态检查。旧包返回 capability_missing；更新 CLI 或 Skill 不会升级实例绑定，按[平台页](macos-local.md)选择支持该协议的运行包和新实例。
 
 macOS 从 Launcher 按需读取下一帧，不需要屏幕录制授权或 runtime install；返回 capture=launcher-framebuffer、coordinate_space=game-content。图像去掉 Launcher 菜单栏及其工具浮层，不含系统光标或桌面。两种 background-only 设置均不抢前台、不回退桌面采集。每会话同时一个请求，等待渲染最多约 5 秒，像素上限 16 MiPixels；busy 时等待，capture_timeout 时确认游戏仍在渲染。最小化、锁屏、暂停渲染不保证有新帧，不用高频截图循环模拟录像。

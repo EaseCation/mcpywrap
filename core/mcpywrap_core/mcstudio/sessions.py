@@ -249,6 +249,8 @@ def stop(project, session, group_operation=False):
     if worker or data['state'] == 'starting':
         (session_path(project, session) / 'stop').touch()
     if game:
+        from .gl_capture import unload_if_attached
+        unload_if_attached(data.get('game'))
         game.terminate()
         try:
             game.wait(timeout=10)

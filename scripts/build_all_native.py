@@ -34,16 +34,19 @@ def main():
         bridge_output = output_root / 'bridge'
         capture_output = output_root / 'capture'
         activation_output = output_root / 'activation'
+        gl_capture_output = output_root / 'gl_capture'
     else:
         bridge_output = root / 'desktop/mcpywrap_assets/bridge_payload'
         capture_output = root / 'desktop/mcpywrap_assets/window_capture'
         activation_output = root / 'desktop/mcpywrap_assets/window_activation'
+        gl_capture_output = root / 'desktop/mcpywrap_assets/gl_capture'
 
     with tempfile.TemporaryDirectory(prefix='mcpy-native-') as temporary:
         for arch, script, output in (
             ('x86', 'build_mcs_auth_bridge.py', bridge_output),
             ('x64', 'build_window_capture.py', capture_output),
             ('x64', 'build_window_activation.py', activation_output),
+            ('x64', 'build_gl_capture.py', gl_capture_output),
         ):
             python_command = subprocess.list2cmdline([
                 sys.executable, str(root / 'scripts' / script), '--cc', 'cl', '--output', str(output),

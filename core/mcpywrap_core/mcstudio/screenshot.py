@@ -30,12 +30,19 @@ def supported(data):
         return False
 
 
-def capture(project, session, background_only=False):
+def capture(project, session, background_only=False, capture_backend=None):
     data = sessions.read(project, session)
     background_only = background_only or data.get('background', False)
     if data.get('backend', 'windows') == 'windows':
         from .window import operate
-        return operate(project, session, 'screenshot', {'background_only': True} if background_only else None)
+        params = {}
+        if background_only:
+            params['background_only'] = True
+        if capture_backend and capture_backend != 'default':
+            params['capture_backend'] = capture_backend
+        return operate(project, session, 'screenshot', params or None)
+    if capture_backend in ('wgc', 'gl'):
+        raise EngineError(f'当前平台不支持 Windows 截图后端: {capture_backend}', 'unsupported_feature')
     if data.get('backend') != 'macos-arm64':
         raise EngineError('此会话后端不支持截图', 'unsupported_feature')
     if not supported(data):

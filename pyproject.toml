@@ -9,7 +9,7 @@ description = "Complete mcpy desktop tools, powered by the shared mcpywrap-core"
 readme = "README.md"
 authors = [{name = "boybook", email = "boybook@easecation.net"}]
 license = "MIT"
-license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md", "native/gl_capture/minhook/LICENSE.txt"]
 requires-python = ">=3.9"
 
 [project.scripts]
@@ -29,4 +29,4 @@ include = ["mcpywrap_assets"]
 namespaces = false
 
 [tool.setuptools.package-data]
-mcpywrap_assets = ["bridge_payload/*.exe", "bridge_payload/*.dll", "bridge_payload/*.cer", "bridge_payload/*.json", "window_capture/*.exe", "window_capture/*.json", "window_activation/*.dll", "window_activation/*.json", "macos_capture/mcpy-macos-capture", "macos_capture/*.json"]
+mcpywrap_assets = ["bridge_payload/*.exe", "bridge_payload/*.dll", "bridge_payload/*.cer", "bridge_payload/*.json", "window_capture/*.exe", "window_capture/*.json", "window_activation/*.dll", "window_activation/*.json", "gl_capture/*.dll", "gl_capture/*.exe", "gl_capture/*.json", "macos_capture/mcpy-macos-capture", "macos_capture/*.json"]

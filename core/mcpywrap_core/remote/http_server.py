@@ -163,7 +163,7 @@ class Handler(BaseHTTPRequestHandler):
                 elif action == 'window' and self.command == 'POST':
                     result = service.window(session, data)
                 elif action in ('screenshot', 'key', 'mouse', 'input-sequence') and self.command == 'POST':
-                    allowed = {'screenshot': ('background_only',), 'key': ('keys', 'hold_ms'),
+                    allowed = {'screenshot': ('background_only', 'capture_backend'), 'key': ('keys', 'hold_ms'),
                                'mouse': ('action', 'x', 'y', 'width', 'height', 'to_x', 'to_y', 'dx', 'dy',
                                          'delta', 'button', 'duration_ms', 'keys'),
                                'input-sequence': ('events', 'width', 'height', 'max_lateness_ms')}
@@ -171,8 +171,11 @@ class Handler(BaseHTTPRequestHandler):
                     if action == 'input-sequence':
                         from ..mcstudio.input_sequence import validate_events
                         validate_events(data.get('events'), data.get('width'), data.get('height'), data.get('max_lateness_ms'))
-                    if action == 'screenshot' and type(data.get('background_only', False)) is not bool:
-                        raise RemoteError('background_only 必须为布尔值', 'invalid_request')
+                    if action == 'screenshot':
+                        if type(data.get('background_only', False)) is not bool:
+                            raise RemoteError('background_only 必须为布尔值', 'invalid_request')
+                        if 'capture_backend' in data and data['capture_backend'] not in ('default', 'wgc', 'gl', 'auto'):
+                            raise RemoteError('capture_backend 必须是 default、wgc、gl 或 auto', 'invalid_request')
                     if action == 'key':
                         keys = data.get('keys')
                         if (not isinstance(keys, list) or not keys or not all(isinstance(k, str) for k in keys)

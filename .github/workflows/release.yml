@@ -77,6 +77,15 @@ jobs:
             desktop/mcpywrap_assets/window_activation/*.dll
             desktop/mcpywrap_assets/window_activation/manifest.json
           if-no-files-found: error
+      - run: python scripts/check_gl_capture.py
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: gl-capture
+          path: |
+            desktop/mcpywrap_assets/gl_capture/*.dll
+            desktop/mcpywrap_assets/gl_capture/*.exe
+            desktop/mcpywrap_assets/gl_capture/manifest.json
+          if-no-files-found: error
 
   test:
     needs: native
@@ -106,8 +115,13 @@ jobs:
         with:
           name: window-activation
           path: desktop/mcpywrap_assets/window_activation
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: gl-capture
+          path: desktop/mcpywrap_assets/gl_capture
       - run: python -m pip install ./core .
       - run: python scripts/check_window_activation.py
+      - run: python scripts/check_gl_capture.py
       - run: python -m unittest discover -s tests -p 'test_core*.py' -v
       - run: python -m unittest discover -s tests -p test_host_services.py -v
       - run: python -m unittest discover -s tests -p test_distribution_layout.py -v
@@ -117,7 +131,7 @@ jobs:
         shell: pwsh
         run: |
           Push-Location $env:RUNNER_TEMP
-          python -c "from importlib.metadata import distribution; from pathlib import Path; import hashlib,json; root=Path(distribution('mcpywrap').locate_file('mcpywrap_assets')); capture=root/'window_capture'; manifest=json.loads((capture/'manifest.json').read_text(encoding='utf-8')); assert hashlib.sha256((capture/'mcpy-window-capture.exe').read_bytes()).hexdigest()==manifest['executable_sha256']; bridge=root/'bridge_payload'; assert all((bridge/name).is_file() for name in ('Injector.exe','Loader.dll','McpyMcsAuth.dll','manifest.json'))"
+          python -c "from importlib.metadata import distribution; from pathlib import Path; import hashlib,json; root=Path(distribution('mcpywrap').locate_file('mcpywrap_assets')); capture=root/'window_capture'; manifest=json.loads((capture/'manifest.json').read_text(encoding='utf-8')); assert hashlib.sha256((capture/'mcpy-window-capture.exe').read_bytes()).hexdigest()==manifest['executable_sha256']; gl=root/'gl_capture'; gl_m=json.loads((gl/'manifest.json').read_text(encoding='utf-8')); assert hashlib.sha256((gl/'mcpy-gl-capture.dll').read_bytes()).hexdigest()==gl_m['dll_sha256'] and hashlib.sha256((gl/'mcpy-gl-injector.exe').read_bytes()).hexdigest()==gl_m['injector_sha256']; bridge=root/'bridge_payload'; assert all((bridge/name).is_file() for name in ('Injector.exe','Loader.dll','McpyMcsAuth.dll','manifest.json'))"
           Pop-Location
       - run: python scripts/check_mcs_auth_bridge.py
       - run: python scripts/check_window_capture.py
@@ -213,6 +227,7 @@ jobs:
       - run: python -m unittest discover -s tests -p test_application_icons.py -v
       - run: python -m unittest discover -s tests -p test_launcher_python.py -v
       - run: python -m unittest discover -s tests -p test_screenshot.py -v
+      - run: python -m unittest discover -s tests -p test_gl_capture.py -v
       - run: python -m unittest discover -s tests -p test_game_window_skill.py -v
       - run: python -m unittest discover -s tests -p test_window_policy.py -v
       - run: python -m unittest discover -s tests -p test_window_activation.py -v
@@ -266,12 +281,17 @@ jobs:
           path: desktop/mcpywrap_assets/window_activation
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
+          name: gl-capture
+          path: desktop/mcpywrap_assets/gl_capture
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
           name: macos-capture
           path: desktop/mcpywrap_assets/macos_capture
       - run: chmod +x desktop/mcpywrap_assets/macos_capture/mcpy-macos-capture
       - run: python scripts/check_macos_capture.py
       - run: python -m pip install build twine
       - run: python scripts/check_window_activation.py
+      - run: python scripts/check_gl_capture.py
       - name: Check release version and main ancestry
         shell: bash
         run: |
