@@ -1,5 +1,11 @@
 # 更新记录
 
+## 0.8.2
+
+- Windows 新增可选的进程内 OpenGL 帧缓冲截图后端（`--capture-backend gl|auto`，默认 `default` 保持无注入 WGC / 前台回退路径不变）：`mcpy screenshot` 与 Windows HTTP 服务 `/sessions/<sid>/screenshot` 均可传入 `capture_backend` 参数。
+- 随完整桌面包（`mcpywrap_assets/gl_capture/`，不进入纯 Python `mcpywrap-core`）分发基于 MinHook 1.3.4（BSD 2-Clause）编译的 x64 辅助组件（`mcpy-gl-capture.dll` 与 `mcpy-gl-injector.exe`），仅挂钩 Windows 系统 OpenGL `SwapBuffers`/`wglSwapBuffers`，不依赖游戏版本或内存偏移，在跨虚拟桌面隐藏窗口、隔离桌面和 Windows 锁屏（`Win+L`）状态下均可直接读取游戏 BackBuffer 并输出 PNG。
+- 挂载前独立核对目标游戏进程 PID、可执行文件路径和创建时间并按 PID 跨进程互斥串行化，防止复用 PID 误注入、并发重复加载或共享内存撕裂帧；`sessions.stop` 结束会话前自动触发 `UNLOAD` 热卸载；`auto` 模式在未锁屏且 OpenGL 采集失败时自动回退原 WGC 路径并报告 `gl_fallback_reason`，锁屏态下失败直接报错不误调 WGC。
+
 ## 0.8.1
 
 - 新增游戏窗口尺寸控制，尺寸为不含标题栏的客户区像素，即截图、录像和画面渲染的分辨率。`run`、`connect` 和 `--clients 2` 接受 `--window-size 1280x720`：会话 worker 在游戏窗口出现后经系统 API 设置，结果记录在 status 的 `window`（pending/applied/failed），失败不终止游戏；restart、组重启、成员重试和部署迁移沿用该尺寸；复用已运行的会话时直接调整其窗口。
