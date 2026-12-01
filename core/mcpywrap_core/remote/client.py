@@ -250,6 +250,9 @@ def routed_command(name, parameters):
         from ..commands.desktop_cmd import output_path, save_image
         output = output_path(p['output'])
         data = {'background_only': True} if p.get('background_only') else {}
+        backend = (p.get('capture_backend') or 'default').lower()
+        if backend != 'default':
+            data['capture_backend'] = backend
         result = client.request('POST', path+'/screenshot', data, image=True)
         save_image(output, result.pop('content'))
         return True, client.normalize({'session': session, 'image': str(output), **result})

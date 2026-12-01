@@ -33,11 +33,19 @@ class KeyCommand(OperationCommand):
 @click.option('--session', required=True)
 @click.option('--output', help='本机 PNG 路径，默认保存到作品 captures/，不覆盖已有文件')
 @click.option('--background-only', is_flag=True, help='仅后台捕获；失败不激活游戏或回退到前台')
-def screenshot_cmd(session, output, background_only=False):
+@click.option(
+    '--capture-backend',
+    type=click.Choice(['default', 'wgc', 'gl', 'auto'], case_sensitive=False),
+    default='default',
+    show_default=True,
+    help='Windows 截图后端：default/wgc 走原无注入路径；gl 为可选 OpenGL 进程内采集（免移窗、支持锁屏）；auto 优先 gl，未锁屏失败回退 wgc',
+)
+def screenshot_cmd(session, output, background_only=False, capture_backend='default'):
     """保存游戏 PNG；macOS 由 Launcher 按需读帧，远程模式下载 Windows 截图。"""
     from ..mcstudio.screenshot import capture
     path = output_path(output)
-    result = capture(project_dir(), session, background_only)
+    backend = (capture_backend or 'default').lower()
+    result = capture(project_dir(), session, background_only, capture_backend=None if backend == 'default' else backend)
     save_image(path, result.pop('content'))
     return {'image': str(path), **result}
 

@@ -43,3 +43,14 @@ https://github.com/capstone-engine/capstone and https://github.com/erocarrera/pe
 No Minecraft executable, memory snapshot, instruction fixture extracted from a
 game, or modified game binary is shipped by this feature. Menu text recognition
 uses Windows.Media.Ocr supplied by Windows.
+
+## MinHook (Windows opt-in OpenGL capture helper)
+
+The optional Windows x64 OpenGL in-process screenshot helper (`native/gl_capture/`,
+packaged into `desktop/mcpywrap_assets/gl_capture/`) embeds MinHook 1.3.4 for x64
+function hooking and instruction length decoding (HDE64). MinHook is licensed under
+the BSD 2-Clause License (copyright Tsuda Kageyu; HDE64 copyright Vyacheslav Patkov).
+The verbatim license text is kept in `native/gl_capture/minhook/LICENSE.txt`.
+
+Upstream source:
+- https://github.com/TsudaKageyu/minhook

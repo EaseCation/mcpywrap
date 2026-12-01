@@ -14,6 +14,7 @@ def check_native_payload(archive, folder):
         'bridge_payload': {'manifest.json', 'Injector.exe', 'Loader.dll', 'McpyMcsAuth.dll', 'publisher.cer'},
         'window_capture': {'manifest.json', 'mcpy-window-capture.exe'},
         'window_activation': {'manifest.json', 'mcpy-window-activation.dll'},
+        'gl_capture': {'manifest.json', 'mcpy-gl-capture.dll', 'mcpy-gl-injector.exe'},
         'macos_capture': {'manifest.json', 'mcpy-macos-capture'},
     }[folder]
     prefix = 'mcpywrap_assets/' + folder + '/'
@@ -63,7 +64,7 @@ def check(outdir, require_native=False):
                 assert 'mcpy = mcpywrap_core.__main__:main' in entries
                 assert not any(n.startswith('mcpywrap/') for n in files), 'Legacy import package must not be shipped'
                 if require_native:
-                    for folder in ('bridge_payload','window_capture','window_activation','macos_capture'):
+                    for folder in ('bridge_payload','window_capture','window_activation','gl_capture','macos_capture'):
                         check_native_payload(archive, folder)
             for path in files:
                 assert not any(p in ('.local-notes','__pycache__','.runtime','.git') for p in Path(path).parts), path

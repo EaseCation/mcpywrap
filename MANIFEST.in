@@ -4,7 +4,7 @@ include core/mcpywrap_core/_version.py
 recursive-include desktop *.py *.exe *.dll *.cer *.json
 include desktop/mcpywrap_assets/macos_capture/mcpy-macos-capture
 recursive-include scripts *.py *.ps1
-recursive-include native *.cs *.c *.cpp *.h *.cer *.json *.md *.patch *.py *.swift
+recursive-include native *.cs *.c *.cpp *.h *.cer *.json *.md *.patch *.py *.swift *.txt
 recursive-include docs *.md
 recursive-include tests *.py *.md *.json
 recursive-include skills *.md *.yaml *.ps1 *.py *.toml *.json .gitignore
