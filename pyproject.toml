@@ -9,7 +9,7 @@ description = "Complete mcpy desktop tools, powered by the shared mcpywrap-core"
 readme = "README.md"
 authors = [{name = "boybook", email = "boybook@easecation.net"}]
 license = "MIT"
-license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md", "native/gl_capture/minhook/LICENSE.txt"]
 requires-python = ">=3.9"
 
 [project.scripts]

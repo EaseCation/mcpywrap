@@ -50,7 +50,7 @@ The optional Windows x64 OpenGL in-process screenshot helper (`native/gl_capture
 packaged into `desktop/mcpywrap_assets/gl_capture/`) embeds MinHook 1.3.4 for x64
 function hooking and instruction length decoding (HDE64). MinHook is licensed under
 the BSD 2-Clause License (copyright Tsuda Kageyu; HDE64 copyright Vyacheslav Patkov).
-The verbatim license text is kept in `native/gl_capture/minhook/LICENSE.txt`.
+The verbatim license text is kept in `native/gl_capture/minhook/LICENSE.txt` and included in the distributed wheel's `.dist-info/licenses/` directory.
 
 Upstream source:
 - https://github.com/TsudaKageyu/minhook

@@ -63,6 +63,9 @@ def check(outdir, require_native=False):
                 entries = archive.read(prefix+'.dist-info/entry_points.txt').decode()
                 assert 'mcpy = mcpywrap_core.__main__:main' in entries
                 assert not any(n.startswith('mcpywrap/') for n in files), 'Legacy import package must not be shipped'
+                minhook_license = prefix + '.dist-info/licenses/native/gl_capture/minhook/LICENSE.txt'
+                assert minhook_license in files, 'Missing bundled MinHook license in desktop wheel'
+                assert archive.read(minhook_license) == (ROOT/'native/gl_capture/minhook/LICENSE.txt').read_bytes(), 'Stale MinHook license in desktop wheel'
                 if require_native:
                     for folder in ('bridge_payload','window_capture','window_activation','gl_capture','macos_capture'):
                         check_native_payload(archive, folder)
