@@ -1,4 +1,5 @@
 """Windows OpenGL 进程内帧缓冲截图后端（可选 opt-in，仅作用于自有游戏进程）。"""
+from contextlib import contextmanager
 import ctypes as C
 from ctypes import wintypes as W
 import hashlib
@@ -137,6 +138,35 @@ def pipe_name(pid):
     return f'\\\\.\\pipe\\mcpy-gl-capture-{int(pid)}'
 
 
+@contextmanager
+def process_capture_lock(pid, timeout_ms=10000):
+    """按目标游戏 PID 串行化挂载、抓取读共享内存与卸载，避免多 CLI 并发重入或撕裂帧。"""
+    if os.name != 'nt':
+        yield
+        return
+    kernel = C.WinDLL('kernel32', use_last_error=True)
+    kernel.CreateMutexW.argtypes = [C.c_void_p, W.BOOL, W.LPCWSTR]
+    kernel.CreateMutexW.restype = W.HANDLE
+    kernel.WaitForSingleObject.argtypes = [W.HANDLE, W.DWORD]
+    kernel.WaitForSingleObject.restype = W.DWORD
+    kernel.ReleaseMutex.argtypes = [W.HANDLE]
+    kernel.CloseHandle.argtypes = [W.HANDLE]
+    handle = kernel.CreateMutexW(None, False, f'Local\\mcpy-gl-capture-lock-{int(pid)}')
+    if not handle:
+        raise GLCaptureUnavailable(f'无法创建 OpenGL 采集进程锁 (winerr={C.get_last_error()})')
+    acquired = False
+    try:
+        wait = kernel.WaitForSingleObject(handle, int(timeout_ms))
+        acquired = wait in (0, 0x80)
+        if not acquired:
+            raise GLCaptureUnavailable(f'等待 PID {int(pid)} 的 OpenGL 采集锁超时')
+        yield
+    finally:
+        if acquired:
+            kernel.ReleaseMutex(handle)
+        kernel.CloseHandle(handle)
+
+
 def _pipe_rpc(pid, command, timeout_ms=5000):
     kernel = C.WinDLL('kernel32', use_last_error=True)
     kernel.WaitNamedPipeW.argtypes = [W.LPCWSTR, W.DWORD]
@@ -194,8 +224,8 @@ def _pipe_rpc(pid, command, timeout_ms=5000):
         kernel.CloseHandle(handle)
 
 
-def ensure_attached(game, timeout=15):
-    """核对进程身份后，幂等地将 OpenGL 采集 DLL 挂载到目标游戏进程。"""
+def _ensure_attached_locked(game, timeout=15):
+    """调用方需持有 process_capture_lock(pid)。"""
     validate_owned_game(game)
     pid = int(game['pid'])
     try:
@@ -238,6 +268,12 @@ def ensure_attached(game, timeout=15):
     return payload.get('ping') or payload
 
 
+def ensure_attached(game, timeout=15):
+    """核对进程身份后，幂等地将 OpenGL 采集 DLL 挂载到目标游戏进程。"""
+    with process_capture_lock(int(game['pid']), timeout_ms=max(10000, int(timeout) * 1000)):
+        return _ensure_attached_locked(game, timeout=timeout)
+
+
 def encode_png_scanlines(width, height, scanlines, compress_level=3):
     """将带 0x00 行过滤字节的顶向下 RGB24 scanlines 封装为标准 PNG。"""
     expected = (width * 3 + 1) * height
@@ -257,45 +293,56 @@ def encode_png_scanlines(width, height, scanlines, compress_level=3):
     return b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', ihdr) + chunk(b'IDAT', idat) + chunk(b'IEND', b'')
 
 
-def capture_frame(game, *, timeout_ms=4000, reject_blank=True, compress_level=3):
-    """从自有 OpenGL 游戏进程抓取一帧 PNG，返回 (content, width, height, metadata)。"""
-    ensure_attached(game)
-    pid = int(game['pid'])
-    meta = _pipe_rpc(pid, f'SHOT {int(timeout_ms)}', timeout_ms=int(timeout_ms) + 2000)
-    if not meta.get('ok'):
-        raise GLCaptureUnavailable(meta.get('error') or 'OpenGL 抓取帧失败')
-    if reject_blank and meta.get('blank_frame'):
-        raise GLCaptureUnavailable(
-            f"OpenGL 捕获到空白帧 (non_black={meta.get('non_black_pixels')}, "
-            f"non_white={meta.get('non_white_pixels')})"
-        )
-
-    width = int(meta.get('width', 0))
-    height = int(meta.get('height', 0))
-    header_bytes = int(meta.get('header_bytes', 32))
-    data_size = int(meta.get('data_size', 0))
-    expected_frame = int(meta.get('frame', 0))
-    shm_name = meta.get('shm_name') or ''
-    if (width <= 0 or height <= 0 or width * height > MAX_CAPTURE_PIXELS or
-            data_size != (width * 3 + 1) * height or not shm_name.startswith('Local\\mcpy-gl-frame-')):
-        raise GLCaptureUnavailable('OpenGL 共享内存帧元数据无效')
-
+def _read_shm_snapshot(shm_name, header_bytes, width, height, data_size, expected_frame):
+    """从命名共享内存拷贝一份不可变像素快照，并在拷贝前后双检帧头防止并发覆写。"""
     mapping = mmap.mmap(-1, header_bytes + data_size, tagname=shm_name, access=mmap.ACCESS_READ)
     try:
-        magic, mw, mh, _stride, msize, flo, fhi, mfmt = struct.unpack_from('<8I', mapping, 0)
+        hdr_before = struct.unpack_from('<8I', mapping, 0)
+        magic, mw, mh, _stride, msize, flo, fhi, mfmt = hdr_before
         mframe = flo | (fhi << 32)
         if magic != SHM_MAGIC or mw != width or mh != height or msize != data_size or mfmt != 1:
             raise GLCaptureUnavailable('OpenGL 共享内存头部校验不匹配')
         if mframe != expected_frame:
             raise GLCaptureUnavailable('共享内存帧在读取期间发生变化，请重试')
-        scanlines = memoryview(mapping)[header_bytes:header_bytes + data_size]
-        try:
-            content = encode_png_scanlines(width, height, scanlines, compress_level=compress_level)
-        finally:
-            scanlines.release()
+        # 拷贝到进程私有 bytes 后再释放共享内存和跨进程锁，避免耗时 PNG 压缩期间被下一帧覆写。
+        snapshot = mapping[header_bytes:header_bytes + data_size]
+        hdr_after = struct.unpack_from('<8I', mapping, 0)
+        if hdr_after != hdr_before:
+            raise GLCaptureUnavailable('共享内存帧在拷贝期间被并发覆写，请重试')
+        return snapshot
     finally:
         mapping.close()
 
+
+def capture_frame(game, *, timeout_ms=4000, reject_blank=True, compress_level=3):
+    """从自有 OpenGL 游戏进程抓取一帧 PNG，返回 (content, width, height, metadata)。"""
+    pid = int(game['pid'])
+    lock_timeout = max(10000, int(timeout_ms) + 6000)
+    with process_capture_lock(pid, timeout_ms=lock_timeout):
+        _ensure_attached_locked(game)
+        meta = _pipe_rpc(pid, f'SHOT {int(timeout_ms)}', timeout_ms=int(timeout_ms) + 2000)
+        if not meta.get('ok'):
+            raise GLCaptureUnavailable(meta.get('error') or 'OpenGL 抓取帧失败')
+        if reject_blank and meta.get('blank_frame'):
+            raise GLCaptureUnavailable(
+                f"OpenGL 捕获到空白帧 (non_black={meta.get('non_black_pixels')}, "
+                f"non_white={meta.get('non_white_pixels')})"
+            )
+
+        width = int(meta.get('width', 0))
+        height = int(meta.get('height', 0))
+        header_bytes = int(meta.get('header_bytes', 32))
+        data_size = int(meta.get('data_size', 0))
+        expected_frame = int(meta.get('frame', 0))
+        shm_name = meta.get('shm_name') or ''
+        if (width <= 0 or height <= 0 or width * height > MAX_CAPTURE_PIXELS or
+                data_size != (width * 3 + 1) * height or not shm_name.startswith('Local\\mcpy-gl-frame-')):
+            raise GLCaptureUnavailable('OpenGL 共享内存帧元数据无效')
+
+        scanlines = _read_shm_snapshot(shm_name, header_bytes, width, height, data_size, expected_frame)
+
+    # PNG 压缩在私有字节快照上进行，不再持有共享内存或跨进程锁。
+    content = encode_png_scanlines(width, height, scanlines, compress_level=compress_level)
     validate_owned_game(game)
     return content, width, height, {
         'capture': 'opengl-framebuffer',
@@ -311,8 +358,10 @@ def unload_if_attached(game, timeout_ms=500):
     """会话停止前尽力卸载已挂载的 OpenGL 采集 DLL；未挂载或已退出时静默跳过。"""
     if os.name != 'nt' or not game or not game.get('pid'):
         return False
+    pid = int(game['pid'])
     try:
-        result = _pipe_rpc(int(game['pid']), 'UNLOAD', timeout_ms=timeout_ms)
-        return bool(result.get('ok'))
+        with process_capture_lock(pid, timeout_ms=max(1000, int(timeout_ms) * 2)):
+            result = _pipe_rpc(pid, 'UNLOAD', timeout_ms=timeout_ms)
+            return bool(result.get('ok'))
     except GLCaptureUnavailable:
         return False

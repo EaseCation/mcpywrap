@@ -296,6 +296,11 @@ static void execute_capture_on_render_thread(HDC hdc, const char* source_name, u
 
     {
         std::lock_guard<std::mutex> lk(g_shm_mu);
+        // 先将 format 置为 0（writing），写完帧头与像素后再发布 format=1，配合调用方双检防撕裂。
+        volatile uint32_t* hdr_words = reinterpret_cast<volatile uint32_t*>(g_shm_view);
+        hdr_words[7] = 0u;
+        MemoryBarrier();
+
         uint32_t hdr[8] = {
             SHM_MAGIC,
             static_cast<uint32_t>(w),
@@ -304,7 +309,7 @@ static void execute_capture_on_render_thread(HDC hdc, const char* source_name, u
             scanline_bytes,
             static_cast<uint32_t>(frame_idx & 0xFFFFFFFFu),
             static_cast<uint32_t>((frame_idx >> 32) & 0xFFFFFFFFu),
-            1u
+            0u
         };
         std::memcpy(g_shm_view, hdr, SHM_HEADER_BYTES);
         uint8_t* dst = g_shm_view + SHM_HEADER_BYTES;
@@ -331,6 +336,8 @@ static void execute_capture_on_render_thread(HDC hdc, const char* source_name, u
                 p += 3;
             }
         }
+        MemoryBarrier();
+        hdr_words[7] = 1u;
         res.shm_name = g_shm_name;
         res.shm_seq = g_shm_seq;
     }

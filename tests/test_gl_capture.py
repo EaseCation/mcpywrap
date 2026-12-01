@@ -194,5 +194,75 @@ class GLCaptureRoutingAndFallbackTests(unittest.TestCase):
                 window.operate(self.root, 'a' * 32, 'screenshot', {'capture_backend': 'bogus'})
 
 
+@unittest.skipUnless(os.name == 'nt', 'Windows named mutex and shared memory')
+class GLCaptureConcurrencySafetyTests(unittest.TestCase):
+    def test_shm_overwrite_during_png_encode_never_mixes_frames(self):
+        import mmap
+        import uuid
+
+        width, height = 16, 16
+        stride = width * 3 + 1
+        data_size = stride * height
+        header_bytes = 32
+        shm_name = f'Local\\mcpy-gl-frame-test-{uuid.uuid4().hex[:12]}'
+        frame1_rows = (b'\x00' + bytes([255, 0, 0]) * width) * height
+        frame2_rows = (b'\x00' + bytes([0, 0, 255]) * width) * height
+
+        writer = mmap.mmap(-1, header_bytes + data_size, tagname=shm_name, access=mmap.ACCESS_WRITE)
+        self.addCleanup(writer.close)
+        struct.pack_into('<8I', writer, 0, gl_capture.SHM_MAGIC, width, height, stride, data_size, 1, 0, 1)
+        writer[header_bytes:header_bytes + data_size] = frame1_rows
+
+        real_encode = gl_capture.encode_png_scanlines
+
+        def encode_while_overwriting(w, h, scanlines, compress_level=3):
+            # 模拟第二个并发请求在第一帧编码阶段覆写共享内存为全蓝第 2 帧。
+            struct.pack_into('<8I', writer, 0, gl_capture.SHM_MAGIC, width, height, stride, data_size, 2, 0, 1)
+            writer[header_bytes:header_bytes + data_size] = frame2_rows
+            return real_encode(w, h, scanlines, compress_level=compress_level)
+
+        shot_meta = {
+            'ok': True, 'source': 'gdi32full', 'frame': 1,
+            'width': width, 'height': height, 'shm_name': shm_name,
+            'data_size': data_size, 'header_bytes': header_bytes,
+            'blank_frame': False, 'non_black_pixels': width * height, 'non_white_pixels': width * height,
+        }
+        fake_game = {'pid': os.getpid(), 'created_at': 1000.0, 'executable': 'C:/Games/Minecraft.Windows.exe'}
+        with patch.object(gl_capture, '_ensure_attached_locked', return_value={'ok': True}), \
+             patch.object(gl_capture, '_pipe_rpc', return_value=shot_meta), \
+             patch.object(gl_capture, 'validate_owned_game'), \
+             patch.object(gl_capture, 'is_session_locked', return_value=False), \
+             patch.object(gl_capture, 'encode_png_scanlines', side_effect=encode_while_overwriting):
+            png, w, h, meta = gl_capture.capture_frame(fake_game)
+        self.assertEqual((w, h, meta['frame']), (width, height, 1))
+        self.assertEqual(_png_rows(png), frame1_rows)
+
+    def test_process_capture_lock_serializes_same_pid_across_threads(self):
+        import threading
+        import time
+
+        pid = 987654
+        active = 0
+        max_concurrent = 0
+        guard = threading.Lock()
+
+        def worker():
+            nonlocal active, max_concurrent
+            with gl_capture.process_capture_lock(pid, timeout_ms=5000):
+                with guard:
+                    active += 1
+                    max_concurrent = max(max_concurrent, active)
+                time.sleep(0.06)
+                with guard:
+                    active -= 1
+
+        threads = [threading.Thread(target=worker) for _ in range(3)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=5)
+        self.assertEqual(max_concurrent, 1)
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

@@ -2,11 +2,33 @@
 // Verifies process executable path (and optional creation time) before injecting.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <tlhelp32.h>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <string>
+
+static bool is_module_loaded(DWORD pid, const std::wstring& dll_norm) {
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid);
+    if (snap == INVALID_HANDLE_VALUE) return false;
+    MODULEENTRY32W me;
+    me.dwSize = sizeof(me);
+    bool found = false;
+    const wchar_t* target_base = wcsrchr(dll_norm.c_str(), L'\\');
+    target_base = target_base ? (target_base + 1) : dll_norm.c_str();
+    if (Module32FirstW(snap, &me)) {
+        do {
+            if (_wcsicmp(me.szExePath, dll_norm.c_str()) == 0 ||
+                _wcsicmp(me.szModule, target_base) == 0) {
+                found = true;
+                break;
+            }
+        } while (Module32NextW(snap, &me));
+    }
+    CloseHandle(snap);
+    return found;
+}
 
 static bool ping_pipe(DWORD pid, std::string& out_reply) {
     char pname[128];
@@ -107,7 +129,40 @@ int wmain(int argc, wchar_t** argv) {
         }
     }
 
-    // 幂等检查：管道已就绪则直接返回。
+    std::wstring dll_norm;
+    if (!normalize_path(dll_path, dll_norm)) {
+        std::fwprintf(stderr, L"Failed to normalize DLL path\n");
+        CloseHandle(hProc);
+        return 2;
+    }
+
+    // 按目标 PID 加跨进程命名互斥，防止多个 CLI 进程并发首次挂载重复调用 LoadLibraryW。
+    wchar_t mutex_name[128];
+    std::swprintf(mutex_name, 128, L"Local\\mcpy-gl-inject-lock-%lu", static_cast<unsigned long>(pid));
+    HANDLE hMutex = CreateMutexW(nullptr, FALSE, mutex_name);
+    if (!hMutex) {
+        std::fwprintf(stderr, L"CreateMutexW failed: %lu\n", GetLastError());
+        CloseHandle(hProc);
+        return 1;
+    }
+    DWORD lock_wait = WaitForSingleObject(hMutex, 10000);
+    if (lock_wait != WAIT_OBJECT_0 && lock_wait != WAIT_ABANDONED) {
+        std::fwprintf(stderr, L"Timed out waiting for injection lock on PID %lu\n", pid);
+        CloseHandle(hMutex);
+        CloseHandle(hProc);
+        return 1;
+    }
+    struct MutexGuard {
+        HANDLE h;
+        ~MutexGuard() {
+            if (h) {
+                ReleaseMutex(h);
+                CloseHandle(h);
+            }
+        }
+    } lock_guard{hMutex};
+
+    // 幂等检查：管道已就绪或 DLL 已加载时不再重复 LoadLibraryW，保证模块引用计数恒为 1。
     std::string ping_reply;
     if (ping_pipe(pid, ping_reply)) {
         CloseHandle(hProc);
@@ -115,15 +170,35 @@ int wmain(int argc, wchar_t** argv) {
                     static_cast<unsigned long>(pid), ping_reply.c_str());
         return 0;
     }
+    if (is_module_loaded(pid, dll_norm)) {
+        for (int i = 0; i < 30; ++i) {
+            if (ping_pipe(pid, ping_reply)) {
+                CloseHandle(hProc);
+                std::printf("{\"ok\":true,\"pid\":%lu,\"already_attached\":true,\"ping\":%s}\n",
+                            static_cast<unsigned long>(pid), ping_reply.c_str());
+                return 0;
+            }
+            if (!is_module_loaded(pid, dll_norm)) {
+                // 旧实例刚刚完成热卸载，允许继续执行全新的 LoadLibraryW。
+                break;
+            }
+            Sleep(100);
+        }
+        if (is_module_loaded(pid, dll_norm)) {
+            CloseHandle(hProc);
+            std::fwprintf(stderr, L"OpenGL capture DLL is already loaded in PID %lu but pipe is unavailable\n", pid);
+            return 1;
+        }
+    }
 
-    size_t bytes = (wcslen(dll_path) + 1) * sizeof(wchar_t);
+    size_t bytes = (dll_norm.size() + 1) * sizeof(wchar_t);
     LPVOID remote_mem = VirtualAllocEx(hProc, nullptr, bytes, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     if (!remote_mem) {
         std::fwprintf(stderr, L"VirtualAllocEx failed: %lu\n", GetLastError());
         CloseHandle(hProc);
         return 1;
     }
-    if (!WriteProcessMemory(hProc, remote_mem, dll_path, bytes, nullptr)) {
+    if (!WriteProcessMemory(hProc, remote_mem, dll_norm.c_str(), bytes, nullptr)) {
         std::fwprintf(stderr, L"WriteProcessMemory failed: %lu\n", GetLastError());
         VirtualFreeEx(hProc, remote_mem, 0, MEM_RELEASE);
         CloseHandle(hProc);
