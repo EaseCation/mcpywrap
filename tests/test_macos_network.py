@@ -78,9 +78,13 @@ class MacOSNetworkTests(unittest.TestCase):
 
     def test_old_background_runtime_rejected_but_explicit_foreground_still_works(self):
         self.state.pop('background_window_protocol')
-        result = self.call('connect', 'localhost', '--detach')
+        # 默认前台；只有显式 --background 才要求后台协议。
+        result = self.call('connect', 'localhost', '--detach', '--background')
         self.assertEqual(json.loads(result.stdout)['code'], 'background_window_unavailable')
         self.start_mock.assert_not_called()
+        result = self.call('connect', 'localhost', '--detach')
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertFalse(self.start_mock.call_args.kwargs['background'])
         result = self.call('connect', 'localhost', '--detach', '--foreground')
         self.assertEqual(result.exit_code, 0, result.output)
         self.assertFalse(self.start_mock.call_args.kwargs['background'])

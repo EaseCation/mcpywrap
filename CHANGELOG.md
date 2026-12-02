@@ -1,5 +1,12 @@
 # 更新记录
 
+## 0.8.3
+
+- Windows 本机可与其他游戏同时运行：部署前不再把所有无会话归属的游戏都当作占用。工具读取这些进程命令行中的 `config=` 启动配置，只有其包列表、同 UUID 包目录或世界包清单引用本项目部署时才视为读者（`deployment_in_use`）；MC Studio 联机测试等不打开本机世界、或引用其他包的游戏记入 `observed_games` 并给出原因，不再导致 `occupancy_unknown`。命令行、配置或世界清单读不到时仍保守阻塞，工具不终止任何进程。
+- 占用错误与 `deployment inspect` 的文本输出带上阻塞进程或会话及具体原因。
+- `restart`（单会话、联调组与成员重试）在停止旧会话后等待旧游戏进程确认退出再部署，不再因旧进程尚在退出而失败；约 30 秒未退出时返回 `deployment_in_use`。
+- 游戏窗口默认改为前台启动：`--no-gui`、`--detach`、`--json` 和非交互不再隐含后台窗口；需要不抢焦点时显式加 `--background`。Windows HTTP 服务对未携带 `background` 的旧客户端请求也按前台处理。
+
 ## 0.8.2
 
 - Windows 新增可选的进程内 OpenGL 帧缓冲截图后端（`--capture-backend gl|auto`，默认 `default` 保持无注入 WGC / 前台回退路径不变）：`mcpy screenshot` 与 Windows HTTP 服务 `/sessions/<sid>/screenshot` 均可传入 `capture_backend` 参数。

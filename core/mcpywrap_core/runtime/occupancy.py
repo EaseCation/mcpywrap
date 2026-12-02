@@ -45,6 +45,41 @@ def launch_identity_missing(record):
             and not record.get('game'))
 
 
+def session_games(project, session):
+    """仍在运行、且启动配置位于该会话目录的游戏进程（只读枚举）。"""
+    import psutil
+    from .deployment_inspection import game_processes, launch_config_path
+    base = Path(path_key(Path(project)/'.runtime/sessions'/session))
+    found = []
+    for process in game_processes():
+        try:
+            config, _ = launch_config_path(process)
+            if config and Path(path_key(config)).parent == base and process.is_running():
+                found.append(process.pid)
+        except (psutil.Error, OSError, ValueError):
+            continue
+    return found
+
+
+def wait_released(project, session, timeout=30.0, interval=0.5):
+    """重启前等待旧会话的游戏进程确认退出；只观察，不终止任何进程。
+
+    stop 已结束会话记录中的进程，但系统可能短暂保留正在退出的进程，
+    此时立即部署会把它当作仍在读取部署的游戏而失败。
+    """
+    import time
+    deadline = time.monotonic() + timeout
+    while True:
+        remaining = session_games(project, session)
+        if not remaining:
+            return
+        if time.monotonic() >= deadline:
+            raise EngineError('旧会话的游戏进程尚未退出，未开始新的部署。', 'deployment_in_use',
+                              '确认旧游戏窗口已关闭后重新 restart；不会自动终止游戏。',
+                              session=session, pids=remaining)
+        time.sleep(interval)
+
+
 def require_idle(records, message='运行包正在使用，请先停止相关会话。'):
     if records:
         raise EngineError(message, 'deployment_in_use',

@@ -20,15 +20,17 @@ class WindowPolicyTests(unittest.TestCase):
         with patch('mcpywrap_core.command_context.non_interactive', return_value=False), \
                 patch('mcpywrap_core.command_context.json_output', return_value=False):
             self.assertFalse(policy.resolve_background())
-            self.assertTrue(policy.resolve_background(no_gui=True))
-            self.assertTrue(policy.resolve_background(detach=True))
+            # 输出与等待方式不隐含后台窗口；后台必须显式请求。
+            self.assertFalse(policy.resolve_background(no_gui=True))
+            self.assertFalse(policy.resolve_background(detach=True))
             self.assertFalse(policy.resolve_background(False, no_gui=True, detach=True))
             self.assertTrue(policy.resolve_background(True))
+            self.assertTrue(policy.resolve_background(True, no_gui=True, detach=True))
         with patch('mcpywrap_core.command_context.non_interactive', return_value=True):
-            self.assertTrue(policy.resolve_background())
+            self.assertFalse(policy.resolve_background())
         with patch('mcpywrap_core.command_context.non_interactive', return_value=False), \
                 patch('mcpywrap_core.command_context.json_output', return_value=True):
-            self.assertTrue(policy.resolve_background())
+            self.assertFalse(policy.resolve_background())
 
     def test_cli_resolves_user_flags_before_internal_ui_detach(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -41,8 +43,9 @@ class WindowPolicyTests(unittest.TestCase):
                     patch('mcpywrap_core.command_context.non_interactive', return_value=False), \
                     patch('mcpywrap_core.ui.run_session.show_session_window'):
                 for flags, expected in (([], False), (['--background'], True),
-                                        (['--no-gui'], True), (['--detach'], True),
-                                        (['--no-gui', '--foreground'], False)):
+                                        (['--no-gui'], False), (['--detach'], False),
+                                        (['--no-gui', '--foreground'], False),
+                                        (['--no-gui', '--detach', '--background'], True)):
                     with self.subTest(flags=flags):
                         result = runner.invoke(cli, ['--local', '--project', str(root), 'run', *flags])
                         self.assertEqual(result.exit_code, 0, result.output)
@@ -51,13 +54,13 @@ class WindowPolicyTests(unittest.TestCase):
                 result = runner.invoke(cli, ['--local', '--project', str(root), '--non-interactive',
                                              'run', '--detach', '--json'])
                 self.assertEqual(result.exit_code, 0, result.output)
-                self.assertTrue(backend.run.call_args.kwargs['background'])
+                self.assertFalse(backend.run.call_args.kwargs['background'])
 
     def test_connect_default_and_override(self):
         backend = Mock(managed_install=False)
         backend.connect.return_value = {'state': 'running'}
         with patch('mcpywrap_core.engines.backend.get_backend', return_value=backend):
-            for flags, expected in (([], True), (['--foreground'], False)):
+            for flags, expected in (([], False), (['--background'], True), (['--foreground'], False)):
                 result = CliRunner().invoke(cli, ['--local', 'connect', 'localhost', '--detach', '--json', *flags])
                 self.assertEqual(result.exit_code, 0, result.output)
                 self.assertIs(backend.connect.call_args.kwargs['background'], expected)

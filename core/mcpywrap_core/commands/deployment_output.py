@@ -75,9 +75,13 @@ def blockers_text(value):
         identity = blocker.get("session") or blocker.get("pid") or "身份未确认"
         state = blocker.get("state")
         reason = "无法确认是否退出" if state == "unknown" else "仍占用相关部署"
+        if blocker.get("reason"):
+            reason += "（" + blocker["reason"] + "）"
         lines.append(
             f"阻塞：{blocker.get('project') or '未知项目'}；{identity}；{reason}"
         )
+    for game in value.get("observed_games", []):
+        lines.append(f"不阻塞：游戏进程 {game.get('pid')}；{game.get('reason')}")
     if not value.get("blockers") and value.get("issues"):
         lines.append("核对以上归属或文件问题后重新检查；不确定时保留现场。")
     if value.get("blockers"):

@@ -648,6 +648,9 @@ def restart(project, *, session=None, group=None, migration=None):
             outcome = _stop_members(record)
             if not outcome['ok']:
                 return outcome
+            if record['backend'] == 'windows':
+                for member in outcome['members']:
+                    occupancy.wait_released(project, member['session'])
             backend = get_backend(record['backend'])
             path(project, group).with_name('stop').unlink(missing_ok=True)
             record.update(error=None, code=None, hint=None, connection_verified=False)
@@ -694,6 +697,8 @@ def restart(project, *, session=None, group=None, migration=None):
                 outcome = sessions.stop(project, session, group_operation=True)
                 if outcome.get('state') != 'exited':
                     return dict(outcome, ok=False, group=record['group'])
+                if record['backend'] == 'windows':
+                    occupancy.wait_released(project, session)
             path(project, record['group']).with_name('stop').unlink(missing_ok=True)
             try:
                 host = record['members'][0]['session'] if record['kind'] == 'local' else None
@@ -717,6 +722,9 @@ def restart(project, *, session=None, group=None, migration=None):
     if data.get('mcs_auth'):
         raise EngineError('此会话需要重新提供本次 MCS 身份。', 'authentication_required')
     sessions.stop(project, session)
+    if data.get('backend', 'windows') == 'windows':
+        # 等旧游戏确认退出再部署，避免把正在退出的进程判为部署读者。
+        occupancy.wait_released(project, session)
     backend = get_backend(data.get('backend', 'windows'))
     if data.get('mode') == 'network':
         if data['network'].get('join') in ('manual','auto'):
