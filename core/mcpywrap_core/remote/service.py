@@ -191,7 +191,7 @@ class GameService:
         request_id = identifier(data.get('request_id'))
         if type(data.get('mcs_auth', False)) is not bool:
             raise RemoteError('mcs_auth 必须是布尔值', 'invalid_request')
-        if type(data.get('background', True)) is not bool:
+        if type(data.get('background', False)) is not bool:
             raise RemoteError('background 必须是布尔值', 'invalid_request')
         player = None
         if data.get('player_name') is not None:
@@ -239,7 +239,7 @@ class GameService:
                 raise RemoteError('服务正在停止', 'service_stopping', 503)
             result = sessions.start(self.root, auth_context=auth, session_id=request_id,
                                     origin='remote', request_id=request_id,
-                                    background=data.get('background', True), window_size=window_size,
+                                    background=data.get('background', False), window_size=window_size,
                                     network={'target': asdict(target), 'engine': asdict(engine),
                                              **({'player': player} if player else {})})
             if self.closing.is_set():

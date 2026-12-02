@@ -13,9 +13,9 @@ mcpy --local --project <项目> --non-interactive runtime capabilities --session
 
 先保存 session、instance、config_path 和日志路径。status 的 running 只是进程阶段；world_ready 表示观察到世界就绪，正常 Mod 加载还需双端日志或业务探针。source 可选 game/engine/worker；准备脚本输出位于 worker 日志及其 script_log。
 
-`--no-gui` 抑制辅助窗口，游戏仍需图形会话/GPU。非交互、JSON、`--no-gui` 或 `--detach` 启动默认请求后台窗口；`--background` / `--foreground` 可显式覆盖，返回和 status 的 `background` 表示会话策略。普通交互终端的 `mcpy run` 与 Qt 启动保持自动聚焦；人工 run 默认有日志小窗，完整项目页用 ui。Qt 准备阶段可看任务和取消自己发起的准备；关闭管理/调试窗口不代表游戏已退出。
+`--no-gui` 抑制辅助窗口，游戏仍需图形会话/GPU。所有入口默认前台启动（窗口正常聚焦），`--no-gui`、`--detach`、`--json` 和非交互只影响工具自身的输出与等待方式；需要不抢焦点时显式加 `--background`，返回和 status 的 `background` 表示会话策略。人工 run 默认有日志小窗，完整项目页用 ui。Qt 准备阶段可看任务和取消自己发起的准备；关闭管理/调试窗口不代表游戏已退出。
 
-后台模式保留可见窗口。Windows 需要完整安装的原生窗口保护组件；macOS 要求运行包 `background_window_protocol=1`，旧包返回 `background_window_unavailable`。后台会话截图不回退前台，输入使用 `game` 后端；会激活窗口的桌面键鼠入口被拒绝。只有用户允许占用前台时才用 `--foreground`。
+后台模式保留可见窗口。Windows 需要完整安装的原生窗口保护组件；macOS 要求运行包 `background_window_protocol=1`，旧包返回 `background_window_unavailable`。后台会话截图不回退前台，输入使用 `game` 后端；会激活窗口的桌面键鼠入口被拒绝。`--foreground` 等同默认值，可用于明确覆盖脚本中的 `--background`。
 
 | 意图 | 用法与结果 |
 |---|---|
@@ -77,7 +77,11 @@ mcpy --local --project <项目> --non-interactive logs --group <gid> --follow --
 | 另一个世界仍读同一部署 | 普通换版或单会话热更可能被拒绝；不能 --new、改 UUID 或清锁绕过 |
 | 运行输出被外部改写/恢复未完成 | 保留文件和诊断，先查 status/logs；见[故障定位](troubleshooting.md) |
 
-本机世界不会自动保留多版本 A/B 部署。独立目录也不自动意味着 Windows 引擎按相同 UUID 加载不同版本；不要通过手工链接或改 UUID 构造未经支持的隔离。
+本机世界不会自动保留多版本 A/B 部署。独立目录也不自动意味着 Windows 引擎按相同 UUID 加载不同版本；不要通过手工链接或改 UUID 构造未经支持的隔离。全局包目录里另有同 UUID 的手工副本时返回 pack_conflict，按[部署恢复](troubleshooting.md)处理。
+
+**其他游戏可以同时运行。** Windows 部署前只把“可能读取本项目部署”的游戏当作占用：工具读取每个无会话归属的游戏进程命令行中的 `config=` 启动配置，配置列出的包目录、同 UUID 的包目录或该世界包清单引用本项目包时视为读者（`blockers[].state=active`）；MC Studio 联机测试等不打开本机世界的客户端、引用其他包的世界记入 `observed_games`，不阻塞。命令行、配置或世界清单读不到时仍按 `occupancy_unknown` 保留现场。工具不会结束这些进程；`deployment inspect --json` 可查看每个进程的判定依据。
+
+restart 先停止旧会话，并等待其游戏进程确认退出（最多约 30 秒）后再部署；超时返回 deployment_in_use，不终止进程。
 
 根 before_run 和[依赖消费者准备](consumer-prepare.md)都只在真正准备本地进程时执行。`source_matches=true` 只比较当前可组装文件，不证明包外素材已经生成；根任务与依赖准备的配置分别见[项目脚本](project-scripts.md)和消费者准备页。
 

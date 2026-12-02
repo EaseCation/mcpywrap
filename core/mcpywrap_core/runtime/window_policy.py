@@ -4,14 +4,19 @@ import click
 
 def window_options(function):
     return click.option('--background/--foreground', default=None,
-                        help='游戏窗口不主动聚焦／正常聚焦；非交互、JSON、--no-gui 或 --detach 默认后台')(function)
+                        help='游戏窗口不主动聚焦／正常聚焦；默认前台，需要不抢焦点时显式 --background')(function)
 
 
 def resolve_background(value=None, *, no_gui=False, detach=False):
+    """未显式选择时一律前台启动。
+
+    no_gui、detach、非交互与 JSON 只决定工具自身的输出与等待方式，不再隐含
+    后台窗口；后台会限制桌面键鼠与截图回退，必须由调用方显式 --background。
+    参数保留以兼容既有调用方。
+    """
     if value is not None:
         return validate_background(value)
-    from ..command_context import non_interactive, json_output
-    return bool(no_gui or detach or non_interactive() or json_output())
+    return False
 
 
 def validate_background(value):

@@ -134,6 +134,7 @@ class ManagedLinks:
         import uuid
 
         from ..runtime.deployment_inspection import (
+            deployment_references,
             inspect,
             migration_origin,
             owner_path,
@@ -356,6 +357,12 @@ class ManagedLinks:
                     affected,
                     exclude=(session,) if session else (),
                     known_projects=[e["project"] for e in old.values()],
+                    references=deployment_references(
+                        desired,
+                        {k: e for k, e in plan["entries"].items() if k in retiring},
+                        registry,
+                        affected,
+                    ),
                 )
             if any(c["old"] for c in changes) or migration or retiring:
                 require_unblocked(checked)

@@ -8,6 +8,7 @@ from ..engines.host import EngineError
 from ..utils.locks import directory_lock
 from . import occupancy
 from .deployment_inspection import (
+    deployment_references,
     digest,
     inspect,
     permitted_receipt_issues,
@@ -395,10 +396,18 @@ def preview(
             for key in selected
             if plan["entries"][key].get("project")
         ]
+        plan["observed_games"] = []
         plan["blockers"] = process_blockers(
             root,
             affected,
             known_projects=[e["project"] for e in plan["registry"]["links"].values()],
+            references=deployment_references(
+                {},
+                {key: plan["entries"][key] for key in selected},
+                plan["registry"],
+                affected,
+            ),
+            observed=plan["observed_games"],
         )
     for value in pending:
         changes.append({"action": "recover", "operation_id": value["id"]})
@@ -470,6 +479,7 @@ def preview(
         "conflicts": plan["conflicts"],
         "issues": plan["issues"],
         "blockers": plan["blockers"],
+        "observed_games": plan.get("observed_games", []),
         "pending": pending,
         "can_apply": eligible,
         "actions": recovery_actions(plan, session, group),

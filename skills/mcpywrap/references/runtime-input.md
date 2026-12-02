@@ -100,7 +100,7 @@ mcpy runtime input key "CTRL+W" --duration-ms 500 --session <sid> --json
 
 原始指针计划提供width/height参考客户区；坐标移动、滚轮及点击核验窗口尺寸和焦点/遮挡。VK/SC/E0、明确左右/扩展键仅在能保留语义的设备后端使用。普通game中不把RCTRL悄悄映射CTRL、不把NUMPAD_ENTER悄悄映射ENTER。常用规范名及旧别名集中映射，具体支持键以capabilities为准。
 
-两个系统后端都会激活并占用游戏前台，因此后台启动会话拒绝这些后端和旧桌面键鼠入口；需使用 game，只有允许占用前台时才用 --foreground 重新启动。统一调度器记录SendInput调用边界；不承诺0–20ms硬实时或游戏消费间隔。旧顶层input-sequence仍保持原有批量提交与调度行为，见[兼容输入参考](input-writing.md)。
+两个系统后端都会激活并占用游戏前台，因此后台启动会话拒绝这些后端和旧桌面键鼠入口；需使用 game，或不加 --background（默认前台）重新启动。统一调度器记录SendInput调用边界；不承诺0–20ms硬实时或游戏消费间隔。旧顶层input-sequence仍保持原有批量提交与调度行为，见[兼容输入参考](input-writing.md)。
 
 macOS 系统后端经随 CLI 安装的原生辅助程序向 HID 事件流投递事件：先把游戏切到前台，指针坐标为不含标题栏的客户区像素（与录制画面一致，Retina 下为点数×2），滚轮按 120 为一格换算为行；按下前核验前台与指针位于未遮挡的游戏客户区，释放事件即使失去前台也会发送以免残留按下状态。首次使用需在“系统设置 > 隐私与安全性 > 辅助功能”中允许运行 mcpy 的终端或宿主应用并重启该应用，未授权返回 permission_missing。时钟为 time.monotonic（mach 主机时钟，与录制 source_time 同源）。键名映射到 macOS 虚拟键码，不接受 VK/SC 写法；具体支持键以 capabilities 为准。
 

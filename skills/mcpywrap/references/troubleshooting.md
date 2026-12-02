@@ -20,7 +20,7 @@
 | deployment_modified | 运行产物相对部署记录被改写；`details.changes` 列出首批改动路径。保留现场，核对改动和所属会话，不清空全局包。引擎运行时补建的空目录（如纯脚本行为包缺少的 `entities/`）自 0.7.4 起不再触发；旧版本只差这类空目录时，升级后重新 run 即可，不必手工删除 |
 | pack_conflict / ownership_changed / link_modified | 支持 deployment 命令的 CLI 先运行 `deployment inspect --json`；跨项目用 `deployment migrate --from <旧目录> --session <失败会话> --json` 预览，组用 --group；确认具体变更后才执行返回的 apply_argv。未知内容不手工删除 |
 | plan_stale / deployment_relocated | 前者重新预览现场；后者使用提示的新项目入口，不改 UUID 抢回旧部署 |
-| occupancy_unknown | 无法核验进程与部署的关系；保留现场，不自动杀游戏或清锁 |
+| occupancy_unknown | 有游戏进程的启动配置或世界包清单无法读取，不能确认它是否读取本项目部署；`deployment inspect --json` 的 `blockers[].reason` 说明缺少哪项证据。保留现场，不自动杀游戏或清锁；只引用其他包或联机的游戏不会产生此错误 |
 | recovery_required | 进程身份/退出或事务恢复无法确认；保留恢复路径与日志，先查 status/worker/engine，不删记录或按进程名杀进程 |
 | instance_not_ready | 失败创建不是默认可用世界；按提示显式重试该实例，或用户确需新世界时 --new |
 | 游戏启动超时/响应丢失 | status --list 找回；观察者超时不获得取消别人启动的权限 |

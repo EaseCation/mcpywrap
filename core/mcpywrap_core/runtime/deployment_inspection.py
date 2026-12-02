@@ -252,13 +252,173 @@ def records(root):
     return links, ownership
 
 
-def process_blockers(root, projects, exclude=(), known_projects=()):
-    """Unknown game processes are blockers, never a reason to kill by name."""
+GAME_EXECUTABLE = "minecraft.windows.exe"
+# 引擎在世界目录中按包 UUID 记录启用的包；两种命名都可能出现。
+WORLD_PACK_LISTS = (
+    "world_behavior_packs.json",
+    "world_resource_packs.json",
+    "netease_world_behavior_packs.json",
+    "netease_world_resource_packs.json",
+)
+
+
+def deployment_references(desired, entries, registry, projects):
+    """本次操作可能改动的全局包目录名与包 UUID（统一小写）。
+
+    外来游戏进程只有引用其中任一项时才可能读取这些部署；范围取并集，
+    宁可多报读者，也不漏报。
+    """
+    keys = {project_key(p) for p in projects if p}
+    names, uuids = set(), set()
+
+    def add(key, identity):
+        names.add(Path(key).name.casefold())
+        if identity:
+            uuids.add(str(identity).casefold())
+
+    for key, entry in (desired or {}).items():
+        add(key, entry.get("uuid"))
+    wanted = set(uuids)
+    for key, entry in (registry or {}).get("links", {}).items():
+        if project_key(entry.get("project", "")) in keys:
+            add(key, entry.get("uuid"))
+    for key, entry in (entries or {}).items():
+        owner = entry.get("project")
+        if (owner and project_key(owner) in keys) or (
+            str(entry.get("uuid", "")).casefold() in wanted
+        ):
+            add(key, entry.get("uuid"))
+    return {"names": names, "uuids": uuids}
+
+
+def launch_config_path(process):
+    """从命令行取得 config= 启动配置；返回 (路径, 无法取得时的原因)。"""
+    import psutil
+
+    try:
+        arguments = process.cmdline()
+    except (psutil.Error, OSError):
+        return None, "无法读取游戏进程命令行"
+    if not isinstance(arguments, (list, tuple)):
+        return None, "无法读取游戏进程命令行"
+    for argument in list(arguments)[1:]:
+        if isinstance(argument, str) and argument[:7].casefold() == "config=":
+            value = argument[7:].strip().strip('"')
+            if value:
+                return value, None
+    return None, "游戏进程命令行未指定启动配置"
+
+
+def _world_pack_ids(world):
+    """读取世界包清单中的 UUID；清单存在但无法解析时返回 None。"""
+    found = set()
+    for name in WORLD_PACK_LISTS:
+        path = Path(world) / name
+        if not path.is_file():
+            continue
+        try:
+            value = json.loads(path.read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError):
+            return None
+        if not isinstance(value, list):
+            return None
+        for item in value:
+            if isinstance(item, dict) and isinstance(item.get("pack_id"), str):
+                found.add(item["pack_id"].casefold())
+    return found
+
+
+def classify_reader(config_path, root, refs):
+    """判断外来游戏是否读取本次涉及的部署。
+
+    返回 (state, reason)：reader 表示确认引用，unrelated 表示确认无关，
+    unknown 表示证据不足，调用方必须按占用处理。
+    """
+    from ..mcstudio.deployment_links import pack_uuid
+
+    try:
+        value = json.loads(Path(config_path).read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        value = None
+    if not isinstance(value, dict):
+        return "unknown", "无法读取游戏启动配置"
+    info = value.get("world_info")
+    if info is None:
+        # 联机客户端连接服务器，不打开本机世界，也不按世界清单加载全局包。
+        if isinstance(value.get("room_info"), dict):
+            return "unrelated", "联机客户端配置，不打开本机世界"
+        return "unknown", "启动配置没有世界或联机信息"
+    if not isinstance(info, dict):
+        return "unknown", "启动配置的世界信息无效"
+    names, uuids = refs["names"], refs["uuids"]
+    for kind in KINDS:
+        listed = info.get(kind + "_packs") or []
+        if not isinstance(listed, list) or not all(isinstance(n, str) for n in listed):
+            return "unknown", "启动配置的包列表无效"
+        for name in listed:
+            if name.casefold() in names:
+                return "reader", "启动配置引用本次涉及的包目录：" + name
+            if not name or Path(name).name != name:
+                continue
+            try:
+                identity = pack_uuid(Path(root) / (kind + "_packs") / name)
+            except EngineError:
+                continue
+            if identity and identity.casefold() in uuids:
+                return "reader", "启动配置引用同 UUID 的包目录：" + name
+    level_id = info.get("level_id")
+    if isinstance(level_id, str) and level_id and Path(level_id).name == level_id:
+        world = Path(root).parent.parent / "minecraftWorlds" / level_id
+        identities = _world_pack_ids(world)
+        if identities is None:
+            return "unknown", "无法读取世界包清单：" + str(world)
+        if identities & uuids:
+            return "reader", "世界包清单引用本项目包 UUID：" + level_id
+    elif level_id is not None:
+        return "unknown", "启动配置的世界 ID 无效"
+    return "unrelated", "启动配置与世界均未引用本项目部署"
+
+
+def session_of_config(config_path, projects):
+    """mcpy 会话的启动配置位于 <项目>/.runtime/sessions/<会话>/ 下。"""
+    try:
+        config = Path(occupancy.path_key(config_path))
+    except (OSError, ValueError):
+        return None, None
+    for project in projects:
+        base = Path(occupancy.path_key(Path(project) / ".runtime/sessions"))
+        if config.parent.parent == base:
+            return str(project), config.parent.name
+    return None, None
+
+
+def game_processes():
+    """枚举名称为游戏可执行文件的进程；只读，不发送任何信号。"""
+    import psutil
+
+    for process in psutil.process_iter(["pid", "name"]):
+        try:
+            if (process.info["name"] or "").lower() == GAME_EXECUTABLE:
+                yield process
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            continue
+
+
+def process_blockers(
+    root, projects, exclude=(), known_projects=(), references=None, observed=None
+):
+    """Unknown game processes are blockers, never a reason to kill by name.
+
+    references 为本次可能改动的目录名/UUID。提供时，能读到启动配置且确认
+    不引用这些部署的外来游戏不再阻塞，记入 observed；读不到命令行、配置
+    或世界清单时仍按未知占用处理。references 为 None 时保持原有保守判定。
+    """
     import psutil
 
     known, blockers = set(), []
     affected = {project_key(p) for p in projects if p}
-    for project in sorted({str(p) for p in list(projects) + list(known_projects) if p}):
+    all_projects = sorted({str(p) for p in list(projects) + list(known_projects) if p})
+    for project in all_projects:
         for path in sorted(
             (Path(project) / ".runtime/sessions").glob("*/session.json")
         ):
@@ -283,11 +443,9 @@ def process_blockers(root, projects, exclude=(), known_projects=()):
                         "state": "active" if occupancy.live(value) else "unknown",
                     }
                 )
-    for process in psutil.process_iter(["pid", "name"]):
+    for process in game_processes():
         try:
-            if (
-                process.info["name"] or ""
-            ).lower() == "minecraft.windows.exe" and process.pid not in known:
+            if process.pid not in known:
                 try:
                     environment = process.environ()
                     appdata = environment.get("APPDATA")
@@ -307,13 +465,31 @@ def process_blockers(root, projects, exclude=(), known_projects=()):
                         continue
                 except (psutil.Error, OSError, ValueError, NotImplementedError):
                     pass
-                blockers.append(
-                    {
-                        "pid": process.pid,
-                        "state": "unknown",
-                        "reason": "游戏进程没有可核验的会话归属",
-                    }
-                )
+                blocker = {
+                    "pid": process.pid,
+                    "state": "unknown",
+                    "reason": "游戏进程没有可核验的会话归属",
+                }
+                if references is not None:
+                    config, problem = launch_config_path(process)
+                    if not config:
+                        blocker["reason"] = problem
+                    else:
+                        state, reason = classify_reader(config, root, references)
+                        if state == "unrelated":
+                            if observed is not None:
+                                observed.append(
+                                    {"pid": process.pid, "config": config, "reason": reason}
+                                )
+                            continue
+                        blocker.update(config=config, reason=reason)
+                        owner, session = session_of_config(config, all_projects)
+                        if owner:
+                            # 本工具会话的游戏仍在运行，例如重启时旧进程尚未退出。
+                            blocker.update(project=owner, session=session)
+                        if state == "reader":
+                            blocker["state"] = "active"
+                blockers.append(blocker)
         except (psutil.NoSuchProcess, psutil.AccessDenied):
             continue
     return blockers
@@ -553,7 +729,15 @@ def inspect(root, project, desired=None, from_project=None, exclude=()):
     relevant = [project] + [
         e["project"] for e in conflicts + automatic if e.get("project")
     ]
-    blockers = process_blockers(root, relevant, exclude, known_projects=all_projects)
+    observed = []
+    blockers = process_blockers(
+        root,
+        relevant,
+        exclude,
+        known_projects=all_projects,
+        references=deployment_references(desired, entries, registry, relevant),
+        observed=observed,
+    )
     # Bind ownership changes, not generated code or the new session ID.
     snapshot = {
         "root": str(root),
@@ -582,6 +766,8 @@ def inspect(root, project, desired=None, from_project=None, exclude=()):
         "automatic": automatic,
         "issues": issues,
         "blockers": blockers,
+        # 已核验不引用本项目部署、因此不阻塞的其他游戏进程，仅供诊断。
+        "observed_games": observed,
         "entries": entries,
         "plan_digest": digest(snapshot),
         "registry": registry,
@@ -601,8 +787,18 @@ def require_unblocked(plan):
         )
     if plan["blockers"]:
         unknown = any(b["state"] == "unknown" for b in plan["blockers"])
+        first = plan["blockers"][0]
+        subject = (
+            "会话 " + first["session"]
+            if first.get("session")
+            else "游戏进程 " + str(first["pid"])
+            if first.get("pid") is not None
+            else ""
+        )
+        detail = "；".join(x for x in (subject, first.get("reason")) if x)
         raise EngineError(
-            "无法确认部署空闲。" if unknown else "相关部署仍被会话使用。",
+            ("无法确认部署空闲。" if unknown else "相关部署仍被会话使用。")
+            + (detail and "（" + detail + "）"),
             "occupancy_unknown" if unknown else "deployment_in_use",
             "保存退出相关游戏后重新预览；不会自动终止游戏。",
             blockers=plan["blockers"],
