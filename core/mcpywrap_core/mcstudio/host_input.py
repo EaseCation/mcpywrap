@@ -53,9 +53,10 @@ class WindowsInputAdapter:
     def prepare(self, op):
         from ..runtime.window_policy import require_foreground_input
         require_foreground_input(self.manager.project, self.manager.session)
+        from .runtime_debug import NO_CONTROL_LAYER
         from .window import GameWindow, session_game, desktop_input_lock, InputSender, MODIFIERS
         reservation = self.manager.game('_reserve', {'operation': op['operation_id'], 'signature': op['_signature']})
-        if reservation.get('code') != 'not_installed':
+        if reservation.get('code') not in NO_CONTROL_LAYER:
             input_require(reservation.get('ok'), reservation.get('code', 'busy'), reservation.get('error', '无法预留游戏控制层'))
             self.reserved = True
         mutex = desktop_input_lock(); mutex.__enter__(); self.mutex = mutex
@@ -211,6 +212,7 @@ class HostInputManager:
         value = response.get('value')
         if response.get('state') != 'completed' or response.get('side') != 'client' or not isinstance(value, dict):
             return {'ok': False, 'state': 'unknown', 'operation_id': parameters.get('request_id'),
+                    **({'code': response['code']} if response.get('code') else {}),
                     'request_id': parameters.get('request_id'), 'error': response.get('error') or '游戏输入传输未确认',
                     'transport': {'state': response.get('state'), 'request_id': response.get('request_id')}}
         return dict(value, transport={'state': response.get('state'), 'request_id': response.get('request_id')})

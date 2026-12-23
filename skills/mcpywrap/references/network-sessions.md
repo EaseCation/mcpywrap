@@ -39,6 +39,17 @@ port = 19132
 
 远程 EXE/下载目录由 Windows serve 配置；调用端可按帮助覆盖完整 engine-version，不传 Windows 文件路径当本机项目。公开服务器是否接受此开发客户端由其认证和协议决定，不能从工具启动成功推断。
 
+## 停在资源包下载确认页
+
+服务器要求下载资源包时，Windows 游戏会停在确认页，等待点击后才进服。此时 `world_ready` 仍为 false：`runtime py`、`runtime install` 和 runtime input 的 game 后端都不可用，但 `screenshot`、`mouse`、`key`、`input-sequence` 以及 `windows-sendinput` 后端可用（执行端 0.8.4+）。用前台会话截图，按图中坐标和客户区尺寸点一次，再截图或等 HUD 确认：
+
+```text
+mcpy --remote <endpoint> --project <目录> screenshot --session <sid> --json
+mcpy --remote <endpoint> --project <目录> mouse click --session <sid> --x <X> --y <Y> --width <截图宽> --height <截图高> --json
+```
+
+`--background` 启动的会话拒绝桌面键鼠并返回 `foreground_input_disabled`，需停止后用 `--foreground` 重新连接。执行端为 0.8.3 及更早版本时，这一页的桌面输入会返回“世界尚未就绪”，需升级执行端、重启 `mcpy serve` 并新建会话。工具不会自动接受下载。
+
 ## 开发服下发明文源码包
 
 开发 APK 的游戏 importer 只能加载审核打包的 `.mcp`，服务器直接下发明文 `.py` 行为包会 ImportError。macOS 运行包 0.4.8+（connect 结果 `plain_source_packs=true`）在网络会话中自动为整包只含明文源码的下发包补充导入，无需参数；含 `.mcp`/`.mcs` 的包和混合包仍由游戏原流程加载，不受影响。

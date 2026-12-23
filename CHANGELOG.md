@@ -1,5 +1,11 @@
 # 更新记录
 
+## 0.8.4
+
+- 修复：Windows 会话在世界就绪前（主菜单、资源包下载确认页等）拒绝桌面输入。`mouse`、`key`、`input-sequence` 和 runtime input 的 `windows-sendinput` 后端在发送前会向游戏内控制层申请预留，该请求走游戏 Python 通道，世界未就绪时被拒绝，并以 `busy` 返回“世界尚未就绪”。此时控制层不可能已安装，现在视为无需预留，直接执行桌面输入；会话身份、窗口归属、前台确认、遮挡和桌面输入互斥检查不变，控制层占用或状态未知时仍然拒绝。
+- 依赖游戏内 Python 的命令（`runtime py`、`runtime install`、game 后端等）在世界就绪前仍不发送请求，结果新增 `code=world_not_ready`。
+- 后台会话拒绝桌面键鼠时（`foreground_input_disabled`），提示补充：菜单和下载确认页需停止会话并用 `--foreground` 重新启动。
+
 ## 0.8.3
 
 - Windows 本机可与其他游戏同时运行：部署前不再把所有无会话归属的游戏都当作占用。工具读取这些进程命令行中的 `config=` 启动配置，只有其包列表、同 UUID 包目录或世界包清单引用本项目部署时才视为读者（`deployment_in_use`）；MC Studio 联机测试等不打开本机世界、或引用其他包的游戏记入 `observed_games` 并给出原因，不再导致 `occupancy_unknown`。命令行、配置或世界清单读不到时仍保守阻塞，工具不终止任何进程。

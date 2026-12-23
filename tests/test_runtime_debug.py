@@ -27,6 +27,7 @@ class RuntimeDebugTests(unittest.TestCase):
         channel.client = Mock()
         result = channel.execute('print("run only once")')
         self.assertEqual(result['state'], 'unavailable')
+        self.assertEqual(result['code'], 'world_not_ready')
         channel.client.sendall.assert_not_called()
         self.assertIsNone(channel.pending)
         ready = True

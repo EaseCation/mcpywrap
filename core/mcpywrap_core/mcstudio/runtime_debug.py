@@ -14,6 +14,9 @@ import psutil
 
 MAX_FRAME = 1024 * 1024
 MAX_CODE = 32 * 1024
+# 预留回复属于这些结果时，游戏内没有可冲突的控制层：未安装，或世界从未就绪、
+# 通道确认请求未发送。其他失败（占用、未知、断线、自动加入中）仍须阻止桌面输入。
+NO_CONTROL_LAYER = ('not_installed', 'world_not_ready')
 MAX_RESULT = 256 * 1024
 DISCOVERY_PORTS = range(26613, 26623)
 
@@ -259,7 +262,7 @@ class SafaiaChannel:
         # Safaia connects before the game Python systems initialize.
         # Sending then can lose the result and permanently occupy this channel.
         if self.ready is not None and not self.ready():
-            return {'state': 'unavailable', 'side': side,
+            return {'state': 'unavailable', 'side': side, 'code': 'world_not_ready',
                     'error': '世界尚未就绪，请等待加载完成；此请求未发送到游戏'}
         if not self.serial.acquire(blocking=False):
             raise ValueError('已有游戏脚本正在执行')

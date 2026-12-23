@@ -38,4 +38,5 @@ def require_foreground_input(project, session):
     from ..engines.host import EngineError
     if sessions.read(project, session).get('background', False):
         raise EngineError('后台会话不允许会激活窗口的桌面键鼠输入。', 'foreground_input_disabled',
-                          '使用 runtime input 的 game 后端；需要系统键鼠时用 --foreground 启动。')
+                          '世界就绪后可用 runtime input 的 game 后端；主菜单、资源包下载确认页等需要系统键鼠的页面，'
+                          '请停止会话并用 --foreground 重新启动。')
