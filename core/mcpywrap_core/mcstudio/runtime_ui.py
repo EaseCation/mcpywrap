@@ -189,6 +189,8 @@ def execute(project, session, action, parameters=None, family='ui'):
         raise
     context = {k: response[k] for k in ('endpoint', 'execution', 'remote_project', 'project') if k in response}
     context.update(session=session, runtime_state=response.get('state'), request_id=response.get('request_id'))
+    if response.get('state') != 'completed' and response.get('code'):
+        context['code'] = response['code']
     if family == 'input':
         context.pop('request_id', None)
         context.pop('runtime_state', None)

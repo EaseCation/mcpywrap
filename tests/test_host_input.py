@@ -85,6 +85,23 @@ class WindowsUnifiedTests(unittest.TestCase):
         self.assertEqual(self.manager.game.call_args_list[0].args[0], '_reserve')
         self.assertEqual(self.manager.game.call_args_list[-1].args[0], '_unreserve')
 
+    def test_input_before_world_ready_skips_reservation_but_other_failures_block(self):
+        recipe = input_key_plan('W', 100); recipe['backend'] = 'windows-sendinput'
+        self.manager.game.return_value = {'ok': False, 'state': 'unknown', 'code': 'world_not_ready'}
+        op = self.control.run(recipe)
+        self.advance(.2)
+        self.assertEqual(self.result(op)['state'], 'completed')
+        self.assertEqual(self.sent, [('key', 87, 0), ('key', 87, 2)])
+        self.target.foreground.assert_called_once()
+        self.assertEqual([call.args[0] for call in self.manager.game.call_args_list], ['_reserve'])
+        self.sent.clear()
+        for reply in ({'ok': False, 'code': 'busy'}, {'ok': False, 'state': 'unknown', 'error': '传输未确认'}):
+            self.manager.game.return_value = reply
+            op = self.control.run(recipe)
+            self.advance(.2)
+            self.assertNotEqual(self.result(op)['state'], 'completed')
+        self.assertEqual(self.sent, [])
+
     def test_pointer_and_keyboard_plan_share_order_and_cleanup(self):
         recipe = {'schema_version': 1, 'backend': 'windows-sendinput', 'width': 800, 'height': 600,
                   'steps': [{'action': 'key_down', 'key': 'CTRL'},

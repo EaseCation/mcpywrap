@@ -761,10 +761,11 @@ def operate(project, session, action, parameters=None, cancel=None):
         if action in ('key', 'mouse', 'input-sequence') and path.is_file():
             metadata = json.loads(path.read_text(encoding='utf-8'))
             if metadata.get('unified_input_worker'):
+                from .runtime_debug import NO_CONTROL_LAYER
                 from .runtime_ui import execute as game_input
                 reservation = uuid.uuid4().hex
                 response = game_input(project, session, '_reserve', {'operation': reservation}, family='input')
-                if response.get('code') == 'not_installed': reservation = None
+                if response.get('code') in NO_CONTROL_LAYER: reservation = None
                 elif not response.get('ok'):
                     error = ValueError(response.get('error') or '无法预留游戏输入')
                     error.code = response.get('code', 'busy')
