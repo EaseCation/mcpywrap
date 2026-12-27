@@ -11,7 +11,7 @@ mcpy --local --project <项目> --non-interactive screenshot --session <sid> --b
 
 Windows 和 macOS 使用相同命令。远程将 --local 替换成 --remote <Windows HTTP endpoint>，返回的 image 是调用端路径。截图为游戏内容区物理像素，不含系统标题栏；组内操作明确选择成员 session。
 
-不占用前台的任务保留 --background-only。后台启动的会话会强制仅后台捕获。普通前台会话的 Windows 默认截图可能从 WGC 后台捕获回退可见窗口；后台捕获失败时不能移除该参数、激活游戏或用前台截图冒充后台结果。
+不占用前台的任务保留 `--background-only`。后台启动的会话强制仅后台捕获。普通前台会话默认可从 WGC 回退到可见窗口。无 DWM 的隔离虚拟桌面或沙箱会话中，默认和 `auto` 路径在窗口捕获不可用时可经已就绪的客户端通道读取引擎帧缓冲，返回 `capture=engine-framebuffer` 和 `coordinate_space=game-content`。显式选择 `gl` 或 `wgc` 时禁用此回退。失败时保留原参数，不用前台截图冒充后台结果。
 
 Windows 如需在跨虚拟桌面隐藏窗口或桌面锁屏期间免移窗截图，可显式指定 `--capture-backend gl`（仅进程内 OpenGL 帧缓冲采集，返回 `capture=opengl-framebuffer`）或 `--capture-backend auto`（优先 OpenGL，未锁屏且失败时回退原 WGC 路径）。默认 `default` 保持无注入行为不变；该能力为可选 opt-in，仅面向受管 OpenGL 开发引擎进程，会话停止时自动卸载。
 

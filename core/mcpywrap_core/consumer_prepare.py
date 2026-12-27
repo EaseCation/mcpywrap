@@ -5,7 +5,6 @@ import math
 import os
 from pathlib import Path
 import re
-import tempfile
 
 from packaging.specifiers import InvalidSpecifier, SpecifierSet
 
@@ -286,7 +285,7 @@ class PreparationPlan:
                 if all(getattr(alias, 'unbundled', False) for alias in nodes[key]):
                     raise PrepareError(node.name + ': unbundled 依赖暂不支持 consumer_prepare；请将生成资源作为普通打包依赖提供，避免临时内容残留到发布包。')
                 folder = node.descriptor_root
-                provider.update(root=str(folder), entry=str(_file(folder, spec['python'])))
+                provider.update(root=str(long_path(folder)), entry=str(_file(folder, spec['python'])))
                 # Git 读取原始描述，避免注册时重写过的目录与项目名成为工具契约。
                 original = read_project(folder).get('tool', {}).get('mcpywrap', {}).get('consumer_prepare')
                 if original != raw:
@@ -438,7 +437,8 @@ class PreparationPlan:
             value = consumer_config(self.config, provider)
             directory = self.project / '.mcpy/scripts'
             directory.mkdir(parents=True, exist_ok=True)
-            with tempfile.TemporaryDirectory(prefix='config-', dir=directory) as temporary:
+            from .utils.paths import temporary_staging_dir
+            with temporary_staging_dir(directory, prefix='config-') as temporary:
                 config_path = Path(temporary) / 'consumer.json'
                 config_path.write_text(json.dumps(value, ensure_ascii=False, allow_nan=False), encoding='utf-8')
                 spec = {'command': [self.environment_status()['python'], '-u', provider['entry']],

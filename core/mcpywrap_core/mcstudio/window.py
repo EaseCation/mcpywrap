@@ -296,6 +296,9 @@ class GameWindow:
             (self.user, 'SetWindowPos', W.BOOL, [W.HWND, W.HWND, C.c_int, C.c_int, C.c_int, C.c_int, W.UINT]),
             (self.user, 'ShowWindow', W.BOOL, [W.HWND, C.c_int]),
             (self.user, 'SetForegroundWindow', W.BOOL, [W.HWND]),
+            (self.user, 'BringWindowToTop', W.BOOL, [W.HWND]),
+            (self.user, 'SetActiveWindow', W.HWND, [W.HWND]),
+            (self.user, 'SetFocus', W.HWND, [W.HWND]),
             (self.user, 'AttachThreadInput', W.BOOL, [W.DWORD, W.DWORD, W.BOOL]),
             (self.kernel, 'GetCurrentThreadId', W.DWORD, []),
             (self.user, 'GetForegroundWindow', W.HWND, []),
@@ -396,6 +399,26 @@ class GameWindow:
                         self.user.SetForegroundWindow(self.hwnd)
                     finally:
                         self.user.AttachThreadInput(current_thread, foreground_thread, False)
+        if self.user.GetForegroundWindow() != self.hwnd:
+            # 同时连接目标输入队列，补齐双窗口场景下的活动窗口与焦点；仍须通过下面的前台核验。
+            current_thread = self.kernel.GetCurrentThreadId()
+            foreground = self.user.GetForegroundWindow()
+            threads = {self.user.GetWindowThreadProcessId(self.hwnd, None)}
+            if foreground:
+                threads.add(self.user.GetWindowThreadProcessId(foreground, None))
+            attached_threads = []
+            try:
+                for thread in sorted(threads - {0, current_thread}):
+                    if self.user.AttachThreadInput(current_thread, thread, True):
+                        attached_threads.append(thread)
+                self.user.BringWindowToTop(self.hwnd)
+                self.user.ShowWindow(self.hwnd, 5)
+                self.user.SetActiveWindow(self.hwnd)
+                self.user.SetFocus(self.hwnd)
+                self.user.SetForegroundWindow(self.hwnd)
+            finally:
+                for thread in reversed(attached_threads):
+                    self.user.AttachThreadInput(current_thread, thread, False)
         deadline = time.monotonic() + 2
         while self.user.GetForegroundWindow() != self.hwnd and time.monotonic() < deadline:
             time.sleep(0.05)
@@ -415,7 +438,9 @@ class GameWindow:
             if not self.kernel.GetExitCodeProcess(self.process, C.byref(code)) or code.value != 259:
                 raise ValueError('游戏进程已退出或无法核对')
         if self.owner(self.hwnd) != self.game['pid'] or self.user.GetForegroundWindow() != self.hwnd:
-            raise ValueError('无法确认游戏为前台窗口；请手动激活游戏后重试')
+            current = self.user.GetForegroundWindow()
+            raise ValueError('无法确认游戏为前台窗口；目标 HWND=%s PID=%s，当前 HWND=%s PID=%s' %
+                             (self.hwnd, self.game['pid'], current, self.owner(current) if current else None))
 
     def press(self, key, hold_ms):
         keys = parse_keys(key)
@@ -596,7 +621,8 @@ class GameWindow:
             if type(value) is not int or abs(value) > 100000:
                 raise ValueError('相对位移或滚轮数值超出范围')
         self.foreground()
-        area_width, area_height, origin = self.client_area()
+        # 输入逐点检查实际命中窗口；整窗无遮挡仅用于可见截图。
+        area_width, area_height, origin = self._client_area(require_foreground=True, require_uncovered=False)
         if action != 'relative':
             if type(width) is not int or type(height) is not int or (width, height) != (area_width, area_height):
                 raise ValueError('客户区尺寸与截图不一致，请重新截图')
@@ -613,12 +639,15 @@ class GameWindow:
 
         def guard():
             self.check_foreground()
-            aw, ah, pt = self.client_area()
+            aw, ah, pt = self._client_area(require_foreground=True, require_uncovered=False)
             if (aw, ah, pt.x, pt.y) != (area_width, area_height, origin.x, origin.y):
                 raise ValueError('操作期间窗口位置或尺寸变化，请重新截图')
 
         def absolute(px, py):
             guard()
+            target = W.POINT(origin.x + px, origin.y + py)
+            if self.owner(self.user.WindowFromPoint(target)) != self.game['pid']:
+                raise ValueError('鼠标目标位置被其他窗口遮挡；本步未发送')
             left, top = self.user.GetSystemMetrics(76), self.user.GetSystemMetrics(77)
             vw, vh = self.user.GetSystemMetrics(78), self.user.GetSystemMetrics(79)
             if vw <= 1 or vh <= 1:
@@ -639,6 +668,7 @@ class GameWindow:
                 send(keyboard_input(key), identity=key, release=keyboard_input(key, True))
             if action not in ('relative','click-current'):
                 absolute(x, y)
+                pause(.08)
             if modifiers:
                 # A game may replicate modifier state (e.g. sneaking) before
                 # handling the click. Same-frame key-down + mouse-down can be
@@ -648,14 +678,13 @@ class GameWindow:
                 repeats = 2 if action == 'double-click' else 1
                 for repeat in range(repeats):
                     guard()
-                    if action=='click-current':
-                        point=W.POINT()
-                        if not self.user.GetCursorPos(C.byref(point)):
-                            raise ValueError('无法读取当前鼠标位置')
-                        if not (origin.x<=point.x<origin.x+area_width and origin.y<=point.y<origin.y+area_height):
-                            raise ValueError('当前鼠标不在游戏客户区内')
-                        if self.owner(self.user.WindowFromPoint(point))!=self.game['pid']:
-                            raise ValueError('当前鼠标位置被其他窗口遮挡')
+                    point=W.POINT()
+                    if not self.user.GetCursorPos(C.byref(point)):
+                        raise ValueError('无法读取当前鼠标位置')
+                    if not (origin.x<=point.x<origin.x+area_width and origin.y<=point.y<origin.y+area_height):
+                        raise ValueError('当前鼠标不在游戏客户区内')
+                    if self.owner(self.user.WindowFromPoint(point))!=self.game['pid']:
+                        raise ValueError('当前鼠标位置被其他窗口遮挡')
                     release = Input(kind=0, mouse=Mouse(0, 0, 0, up, 0, 0))
                     send(Input(kind=0, mouse=Mouse(0, 0, 0, down, 0, 0)), identity=button, release=release)
                     if action == 'drag':
@@ -666,6 +695,7 @@ class GameWindow:
                             if fraction >= 1:
                                 break
                             time.sleep(.02)
+                        pause(.05)
                     else:
                         pause(duration_ms/1000/repeats/2)
                     send(release, identity=button)
@@ -685,6 +715,9 @@ class GameWindow:
                     time.sleep(.02)
             elif action == 'scroll':
                 guard()
+                point = W.POINT()
+                if not self.user.GetCursorPos(C.byref(point)) or self.owner(self.user.WindowFromPoint(point)) != self.game['pid']:
+                    raise ValueError('滚轮目标位置被其他窗口遮挡；本步未发送')
                 send(Input(kind=0, mouse=Mouse(0, 0, delta & 0xFFFFFFFF, 0x800, 0, 0)))
         finally:
             sender.close()
@@ -774,7 +807,11 @@ def operate(project, session, action, parameters=None, cancel=None):
             return _operate(project, session, action, parameters, cancel)
         finally:
             if reservation is not None:
-                response = game_input(project, session, '_unreserve', {'operation': reservation}, family='input')
+                for release_attempt in range(4):
+                    response = game_input(project, session, '_unreserve', {'operation': reservation}, family='input')
+                    if response.get('error') != '已有游戏脚本正在执行' or release_attempt == 3:
+                        break
+                    time.sleep(.15)
                 if not response.get('ok'):
                     raise ValueError('桌面输入已结束，但控制层预留释放未确认；停止新增输入')
 

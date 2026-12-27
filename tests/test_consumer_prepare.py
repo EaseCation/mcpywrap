@@ -119,7 +119,8 @@ with (root/'calls').open('a', encoding='utf-8') as stream: stream.write('NAME\\n
         self.assertEqual(build['scripts'][0]['kind'], 'consumer_prepare')
         generated = json.loads((self.project/'build/behavior_pack/generated-framework.json').read_text())
         self.assertEqual(generated['config'], {'message': 'hello'})
-        self.assertEqual(Path(generated['dependency']), provider)
+        # Windows 扩展路径和普通路径应指向同一目录。
+        self.assertTrue(Path(generated['dependency']).samefile(provider))
         self.assertEqual(Path(generated['cwd']), self.project)
         archive = self.success('package')
         self.assertEqual(self.calls(), ['framework', 'framework'])

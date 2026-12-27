@@ -12,6 +12,8 @@ class WindowsBackend(GameBackend):
     setup_description = '请在 MC Studio 下载游戏引擎；使用 mcpy doctor 检查资源，可用 --engine-version 选择版本。'
 
     def debug_channel(self, data, write_log):
+        if getattr(self, '_prepared_debug_channel', None) is not None:
+            return self._prepared_debug_channel
         from ..mcstudio.runtime_debug import SafaiaChannel
         self._world_ready = False
         self._ready_log_cursors = {}
@@ -45,7 +47,7 @@ class WindowsBackend(GameBackend):
             try:
                 with path.open('rb') as stream:
                     stream.seek(offset)
-                    chunk = stream.read(65536)
+                    chunk = stream.read(1048576)
                     offset = stream.tell()
             except FileNotFoundError:
                 continue
@@ -166,7 +168,11 @@ class WindowsBackend(GameBackend):
                     from ..mcstudio.lan_memory import adapt
                     data['game'] = identity(process.pid)
                     sessions.save(directory/'session.json', data)
+                    # LAN定位会等待引擎初始化；先绑定本客机调试通道，避免其他日志
+                    # 订阅器在这段等待期间先占用它。进程和握手归属校验保持不变。
                     try:
+                        self._prepared_debug_channel = self.debug_channel(data, receiver._write)
+                        self._prepared_debug_channel.start(process.pid)
                         data['network']['lan_adapter'] = adapt(data['game'], data['network']['lan_target']['port'],
                                                                cancelled=lambda: (directory/'stop').exists())
                     except BaseException as error:
@@ -185,5 +191,8 @@ class WindowsBackend(GameBackend):
                                          background=data.get('background', False))
             return LaunchedGame(process, guard=guard)
         except BaseException:
+            channel = getattr(self, '_prepared_debug_channel', None)
+            if channel is not None:
+                channel.close()
             guard.close()
             raise

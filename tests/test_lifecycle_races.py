@@ -132,18 +132,25 @@ class LifecycleRaces(unittest.TestCase):
 
     def test_process_exit_releases_an_actually_held_os_lock(self):
         lock = self.root/'process-lock'
-        code = ('import sys,time\nfrom mcpywrap_core.utils.locks import directory_lock\n'
-                'with directory_lock(sys.argv[1]):\n print("ready",flush=True)\n time.sleep(120)')
+        code = ('import os,sys,time\nfrom mcpywrap_core.utils.locks import directory_lock\n'
+                'with directory_lock(sys.argv[1]):\n print(os.getpid(),flush=True)\n time.sleep(120)')
         process = subprocess.Popen([sys.executable, '-u', '-c', code, str(lock)],
                                    cwd=Path(__file__).resolve().parent.parent,
                                    stdout=subprocess.PIPE, text=True)
+        import psutil
+        owner = process
         try:
-            self.assertEqual(process.stdout.readline().strip(), 'ready')
+            # Windows 虚拟环境可能由启动器转发，持锁者在获取锁后报告自己的 PID。
+            pid = int(process.stdout.readline())
+            if pid != process.pid:
+                child = psutil.Process(pid)
+                self.assertEqual(child.ppid(), process.pid)
+                owner = child
             with self.assertRaises(LockBusy):
                 with directory_lock(lock):
                     self.fail('another process owns the lock')
         finally:
-            process.terminate()
+            owner.terminate()
             process.wait(timeout=10)
             process.stdout.close()
         self.assertTrue((lock/'service.lock').exists())

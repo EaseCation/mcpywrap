@@ -1,4 +1,6 @@
 """运行中游戏窗口的尺寸查询与调整；--remote 时在远程 Windows 执行端操作。"""
+import sys
+
 import click
 
 from ..command_context import OperationCommand, project_dir, remote_url
@@ -8,6 +10,8 @@ from ..runtime import game_window
 class WindowCommand(OperationCommand):
     def invoke(self, ctx):
         ctx.params.pop('json_output', None)
+        if ctx.info_name == 'restore' and (remote_url() or sys.platform != 'win32'):
+            raise click.UsageError('window restore 仅支持本机 Windows 会话')
         from ..mobile_host import profiles
         if profiles.select(project_dir()) is not None:
             raise click.UsageError('此工作区绑定 mcpy App，游戏画面由 App 决定，不支持窗口尺寸操作')
@@ -26,7 +30,7 @@ def parse(ctx, param, value):
 
 @click.group(name='window')
 def window_cmd():
-    """查询或调整游戏窗口客户区像素尺寸（决定画面分辨率），经系统窗口 API，不激活窗口。"""
+    """查询或调整游戏窗口客户区像素尺寸，或在本机显式恢复并激活窗口。"""
 
 
 @window_cmd.command(cls=WindowCommand, name='info')
@@ -42,3 +46,18 @@ def info_cmd(session):
 def resize_cmd(session, size):
     """调整客户区并核对实际尺寸；保持窗口位置。macOS 需要“辅助功能”授权，录制中拒绝。"""
     return game_window.resize(project_dir(), session, *size)
+
+
+@window_cmd.command(cls=WindowCommand, name='restore')
+@click.option('--session', required=True)
+def restore_cmd(session):
+    """恢复并激活本机 Windows 游戏窗口，不发送键鼠输入。"""
+    from ..mcstudio.window import GameWindow, desktop_input_lock, session_game
+    with desktop_input_lock():
+        window = GameWindow(session_game(project_dir(), session))
+        try:
+            window.foreground()
+            return {'session': session, 'action': 'restore', 'activated': True,
+                    'input_sent': False, **window.details()}
+        finally:
+            window.close()

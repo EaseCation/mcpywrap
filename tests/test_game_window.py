@@ -46,6 +46,47 @@ class CommandValidation(unittest.TestCase):
     def call(self, *args):
         return CliRunner().invoke(cli, ['--local', '--project', str(self.root), '--non-interactive', *args, '--json'])
 
+    def test_window_subcommands(self):
+        result = CliRunner().invoke(cli, ['window', '--help'])
+        self.assertEqual(result.exit_code, 0, result.output)
+        for command in ('info', 'resize', 'restore'):
+            self.assertRegex(result.output, rf'(?m)^\s+{command}\s')
+
+    def test_restore_rejects_remote_and_non_windows_before_routing(self):
+        with patch('mcpywrap_core.remote.client.routed_window') as routed, \
+             patch('mcpywrap_core.mcstudio.window.desktop_input_lock') as lock:
+            for platform, flags in [('win32', ['--remote', 'http://localhost']), ('darwin', ['--local'])]:
+                with self.subTest(platform=platform), patch('sys.platform', platform):
+                    result = CliRunner().invoke(cli, [*flags, '--project', str(self.root),
+                                                      'window', 'restore', '--session', 's', '--json'])
+                    self.assertNotEqual(result.exit_code, 0)
+                    self.assertIn('window restore 仅支持本机 Windows 会话', json.loads(result.stdout)['error'])
+            routed.assert_not_called()
+            lock.assert_not_called()
+
+    def test_restore_locks_and_closes_even_if_activation_fails(self):
+        for error in (None, ValueError('activation failed')):
+            with self.subTest(error=error), patch('sys.platform', 'win32'), \
+                 patch('mcpywrap_core.mcstudio.window.desktop_input_lock') as lock, \
+                 patch('mcpywrap_core.mcstudio.window.session_game') as game, \
+                 patch('mcpywrap_core.mcstudio.window.GameWindow') as constructor:
+                window = constructor.return_value
+                window.foreground.side_effect = error
+                window.details.return_value = {'pid': 123}
+                result = self.call('window', 'restore', '--session', 's')
+                self.assertEqual(result.exit_code, 1 if error else 0, result.output)
+                lock.return_value.__enter__.assert_called_once()
+                game.assert_called_once_with(self.root, 's')
+                constructor.assert_called_once_with(game.return_value)
+                window.foreground.assert_called_once_with()
+                window.close.assert_called_once_with()
+                lock.return_value.__exit__.assert_called_once()
+                if not error:
+                    data = json.loads(result.stdout)
+                    self.assertEqual((data['session'], data['action'], data['pid']), ('s', 'restore', 123))
+                    self.assertTrue(data['activated'])
+                    self.assertFalse(data['input_sent'])
+
     def test_invalid_requests_fail_before_backend_work(self):
         with patch('mcpywrap_core.engines.backend.get_backend') as backend:
             for args in (['connect', 'localhost', '--detach', '--window-size', '1280'],

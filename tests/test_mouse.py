@@ -12,8 +12,14 @@ class MouseTests(unittest.TestCase):
         target = window.GameWindow.__new__(window.GameWindow)
         target.foreground = Mock()
         target.check_foreground = Mock()
-        target.client_area = Mock(return_value=(800, 600, SimpleNamespace(x=-1200, y=100)))
+        target._client_area = Mock(return_value=(800, 600, SimpleNamespace(x=-1200, y=100)))
+        target.game = {'pid': 123}
+        target.owner = Mock(return_value=123)
         target.user = Mock()
+        def cursor(pointer):
+            pointer._obj.x, pointer._obj.y = -1000, 300
+            return True
+        target.user.GetCursorPos.side_effect = cursor
         target.user.GetAsyncKeyState.return_value = 0
         target.user.GetSystemMetrics.side_effect = {76: -1920, 77: 0, 78: 3840, 79: 1080}.get
         events = []
@@ -114,9 +120,14 @@ class MouseTests(unittest.TestCase):
 
     def test_cancel_after_mouse_down_releases(self):
         target, events = self.target()
-        with patch.object(window.time, 'sleep', side_effect=KeyboardInterrupt):
+        # 跳过指针稳定等待，按下鼠标键后再模拟中断。
+        def interrupt_after_down(seconds):
+            if events and events[-1][-1] == 2:
+                raise KeyboardInterrupt
+        with patch.object(window.time, 'sleep', side_effect=interrupt_after_down):
             with self.assertRaises(KeyboardInterrupt):
                 target.mouse('click', x=20, y=20, width=800, height=600)
+        self.assertEqual(events[-2][-1], 2)
         self.assertEqual(events[-1][-1], 4)
 
 

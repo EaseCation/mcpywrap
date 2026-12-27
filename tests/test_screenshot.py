@@ -195,3 +195,83 @@ class NativeScreenshotTests(unittest.TestCase):
 
 
 if __name__ == '__main__': unittest.main()
+
+
+class WindowsFramebufferTests(unittest.TestCase):
+    def setUp(self):
+        from mcpywrap_core.mcstudio.window import BackgroundCaptureUnavailable
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.project = Path(tmp.name)
+        self.folder = self.project / 'mcpy_screenshots'
+        self.folder.mkdir()
+        (self.folder / 'old.png').write_bytes(b'prior capture')
+        self.data = dict(state='running', backend='windows', game={'pid': 123})
+        self.mock('sessions.read').return_value = self.data
+        self.mock('screenshot.checked_process').return_value = True
+        self.mock('mcs.get_mcs_game_engine_data_path').return_value = self.project
+        self.operate = self.mock('window.operate')
+        self.operate.side_effect = BackgroundCaptureUnavailable('WGC unavailable')
+        self.request = self.mock('runtime_debug.control_request')
+
+    def mock(self, path):
+        mock = patch('mcpywrap_core.mcstudio.' + path)
+        self.addCleanup(mock.stop)
+        return mock.start()
+
+    def take_picture(self, project, session, action, **options):
+        self.assertEqual((project, session, action), (self.project, 's', 'execute'))
+        self.assertEqual(options['side'], 'client')
+        self.assertIn("'mcpy_screenshots'", options['code'])
+        (self.folder / 'frame.jpg').write_bytes(b'new frame')
+        return {'state': 'completed'}
+
+    def test_fallback_reads_session_frame_and_cleans_only_new_images(self):
+        self.request.side_effect = self.take_picture
+        pixels = b'\x00\x00\xff\xff'
+        decode = self.mock('screenshot._decode_windows_image_bgra')
+        decode.return_value = (1, 1, pixels)
+        for backend in (None, 'default', 'auto'):
+            with self.subTest(backend=backend):
+                data = screenshot.capture(self.project, 's', True, backend)
+                self.assertEqual(data['capture'], 'engine-framebuffer')
+                self.assertTrue(data['capture_fallback'])
+                self.assertEqual(data['capture_fallback_reason'], 'WGC unavailable')
+                self.assertEqual(data['coordinate_space'], 'game-content')
+                self.assertEqual(data['content'], png_bytes(1, 1, pixels))
+                decode.assert_called_with(self.folder / 'frame.jpg')
+                self.assertFalse((self.folder / 'frame.jpg').exists())
+                self.assertEqual((self.folder / 'old.png').read_bytes(), b'prior capture')
+
+    def test_explicit_backend_never_falls_back(self):
+        for backend in ('gl', 'wgc'):
+            with self.subTest(backend=backend), self.assertRaisesRegex(ValueError, 'WGC unavailable'):
+                screenshot.capture(self.project, 's', True, backend)
+        self.request.assert_not_called()
+
+    def test_stopped_session_and_unready_world(self):
+        self.data['state'] = 'exited'
+        with self.assertRaises(EngineError) as exc:
+            screenshot.capture(self.project, 's')
+        self.assertEqual(exc.exception.code, 'session_unavailable')
+        self.request.assert_not_called()
+        self.data['state'] = 'running'
+        self.request.return_value = dict(state='unavailable', code='world_not_ready', error='尚未就绪')
+        with self.assertRaises(EngineError) as exc:
+            screenshot.capture(self.project, 's')
+        self.assertEqual(exc.exception.code, 'world_not_ready')
+
+    def test_decode_failure_cleans_up(self):
+        self.request.side_effect = self.take_picture
+        self.mock('screenshot._decode_windows_image_bgra').side_effect = EngineError('bad image', 'invalid_capture')
+        with self.assertRaisesRegex(EngineError, 'bad image'):
+            screenshot.capture(self.project, 's')
+        self.assertFalse((self.folder / 'frame.jpg').exists())
+
+    @unittest.skipUnless(os.name == 'nt', '需要 Windows GDI+')
+    def test_native_decoder_round_trip_releases_file(self):
+        pixels = b'\x00\x00\xff\xff\xff\x00\x00\xff'
+        path = self.folder / 'pixels.png'
+        path.write_bytes(png_bytes(1, 2, pixels))
+        self.assertEqual(screenshot._decode_windows_image_bgra(path), (1, 2, pixels))
+        path.unlink()

@@ -227,7 +227,21 @@ class LaunchSizer:
                 if (state.get('width'), state.get('height')) == self.size:
                     return False
                 self.reapplied += 1
-            _, state = _native(project, session, self.size)
+            try:
+                _, state = _native(project, session, self.size)
+            except EngineError as first_error:
+                if (first_error.code == 'window_state_conflict' and sys.platform == 'win32'
+                        and data.get('background')):
+                    from ..mcstudio.window import GameWindow, session_game
+                    win = GameWindow(session_game(project, session))
+                    try:
+                        win.user.ShowWindow(win.hwnd, 4)  # SW_SHOWNOACTIVATE：还原最大化/最小化且不抢前台
+                    finally:
+                        win.close()
+                    time.sleep(0.05)
+                    _, state = _native(project, session, self.size)
+                else:
+                    raise
         except EngineError as error:
             if error.code in TRANSIENT and now - self.started < LAUNCH_TIMEOUT and window['state'] == 'pending':
                 return False

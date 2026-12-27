@@ -92,7 +92,7 @@ def run_sequence(window, events, width=None, height=None, max_lateness_ms=None):
         virtual.add(vk)
     window.foreground()
     mouse = any(not r['type'].startswith('key_') for r in plan)
-    area = window.client_area() if mouse else None
+    area = window._client_area(require_foreground=True, require_uncovered=False) if mouse else None
     if area and (area[0], area[1]) != (width, height):
         raise ValueError('客户区尺寸与参考尺寸不一致，请重新截图')
     for vk in MODIFIERS | virtual | (set(v[0] for v in BUTTONS.values()) if mouse else set()):

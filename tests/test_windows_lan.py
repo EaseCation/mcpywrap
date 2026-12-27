@@ -54,6 +54,13 @@ class MenuTests(unittest.TestCase):
         action=choose(self.view('Powered by Nemisys','mcpy_other','mcpy_49e29Ø9e 的世界'),'mcpy_49e2909e')
         self.assertEqual(action.kind,'host')
         self.assertEqual(action.point,(475,375))
+    def test_welcome_and_badge_click_position(self):
+        self.assertEqual(choose(self.view('欢迎来到我的世界', '稍后'), 'mcpy_49e2909e').kind, 'welcome_later')
+        self.assertIsNone(choose(self.view('稍后'), 'mcpy_49e2909e'))
+        host = choose(self.view('局域网世界', 'mcpy_49e2909e fit...'), 'mcpy_49e2909e')
+        self.assertEqual(host.kind, 'host')
+        self.assertEqual(host.point, (475, 255))
+
     def test_no_fuzzy_identity_selection(self):
         self.assertIsNone(choose(self.view('mcpy_49e2909f'),'mcpy_49e2909e'))
         self.assertIsNone(choose(self.view('mcpy_49e29'),'mcpy_49e2909e'))

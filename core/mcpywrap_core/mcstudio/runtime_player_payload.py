@@ -168,13 +168,13 @@ class PlayerController(KeyTimelineMixin, UIController):
             return ('Block', target.get('x'), target.get('y'), target.get('z'), target.get('face'), target.get('block'))
         return ('None',)
 
-    def _observed(self, snapshot, in_reach=True):
+    def _observed(self, snapshot, in_reach=True, bind_target=True):
         old = self.observation
         require(old is not None and old['token'] == snapshot and self.clock()-old['created'] <= 30
                 and old['generation'] == self.ui.generation, 'stale_snapshot', '玩家快照已失效，请重新 snapshot')
         current, previous = self._read(), old['state']
         stable = all(current[k] == previous[k] for k in ('player_id', 'dimension', 'selected_slot', 'carried'))
-        stable = stable and self._target_id(current['target']) == self._target_id(previous['target'])
+        stable = stable and (not bind_target or self._target_id(current['target']) == self._target_id(previous['target']))
         require(stable, 'stale_snapshot', '瞄准目标、手持物品或槽位已变化；未执行动作')
         if in_reach and current['target'].get('type') != 'None':
             require(current['target']['in_reach'], 'out_of_reach', '目标超出当前交互距离，请先移动并重新观察')
@@ -206,7 +206,7 @@ class PlayerController(KeyTimelineMixin, UIController):
             op.update(state='unknown', error=as_text(exc))
         return self._view(op)
 
-    def _next_tick(self, op, action, before, callback, in_reach=False):
+    def _next_tick(self, op, action, before, callback, in_reach=False, bind_target=True):
         # JNI 回调可能早于游戏物品交互阶段；两端统一在脚本 tick 开始动作。
         # 先占用输入，再次校验目标/物品，取消后定时器不得补发动作。
         op.update(action=action, state='pending', backend='game-client', released=False,
@@ -219,7 +219,7 @@ class PlayerController(KeyTimelineMixin, UIController):
                 current = self._read()
                 require(self._hud() and all(current[k] == before[k] for k in
                         ('player_id', 'dimension', 'selected_slot', 'carried')) and
-                        self._target_id(current['target']) == self._target_id(before['target']),
+                        (not bind_target or self._target_id(current['target']) == self._target_id(before['target'])),
                         'stale_snapshot', '等待游戏 tick 时目标或物品已变化；未执行动作')
                 if in_reach and current['target'].get('type') != 'None':
                     require(current['target']['in_reach'], 'out_of_reach', '目标已离开交互距离')
@@ -426,14 +426,15 @@ class PlayerController(KeyTimelineMixin, UIController):
     def _consume(self, action, snapshot, hold_ms, request_id):
         op, repeated = self._prepare(action,[snapshot,hold_ms],request_id,action)
         if repeated: return self._view(op)
-        before=self._observed(snapshot,in_reach=False)
+        before=self._observed(snapshot,in_reach=False,bind_target=action!='eat')
         item=before['carried']
         require(item is not None,'empty_hand','当前没有手持物品')
         if action=='eat':
             require(item.get('edible',False),'wrong_item','手持物品不是引擎识别的食物')
         else:
             require(item['name']=='minecraft:bow','unsupported_item','shoot 当前支持普通弓；弩的装填/发射流程尚未适配')
-        return self._next_tick(op, action, before, lambda: self._start_use(op, action, hold_ms, before))
+        return self._next_tick(op, action, before, lambda: self._start_use(op, action, hold_ms, before),
+                               bind_target=action!='eat')
 
     def _start_use(self, op, action, hold_ms, before):
         if not self._lease(op,action,hold_ms,before): return self._view(op)

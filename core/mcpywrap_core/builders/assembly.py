@@ -7,6 +7,7 @@ from ..dependencies import DependencyError, canonical_path
 from .AddonsPack import MANIFEST_FILES
 from .file_merge import try_merge_file
 from ..code_libraries import library_source
+from ..source_files import long_path
 
 MERGED_JSON = {'blocks.json', 'terrain_texture.json', 'item_texture.json', 'sounds.json',
                'sound_definitions.json', 'animations.json', 'animation_controllers.json',
@@ -53,7 +54,7 @@ def pack_files(pack, kind):
 
 def rebuild_file(packs, kind, relative, destination):
     """按依赖优先序重建单个产物；所有来源删除后同步删除产物。"""
-    destination = Path(destination)
+    destination = long_path(destination)
     if destination.is_file() or destination.is_symlink():
         destination.unlink()
     sources = []
@@ -100,7 +101,13 @@ def validate_unbundled_overrides(packs):
 
 def assemble_addon(packs, target_pack):
     for kind in ('behavior', 'resource'):
-        target = getattr(target_pack, kind + '_pack_dir')
+        target_folder = getattr(target_pack, kind + '_pack_dir')
+        # 地图运行装配会单独处理仅行为包或仅资源包，缺席的一侧没有目标路径。
+        if not target_folder:
+            if any(getattr(pack, kind + '_pack_dir') for pack in packs):
+                raise DependencyError('构建目标缺少来源包类型: ' + kind)
+            continue
+        target = long_path(target_folder)
         # Empty directories are part of the pack layout too (e.g. entities/).
         for pack in packs:
             folder = getattr(pack, kind + '_pack_dir')

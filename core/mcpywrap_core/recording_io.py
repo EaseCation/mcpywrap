@@ -88,7 +88,8 @@ def unpack(archive, target):
             expected.add(name)
         if set(names) != expected or any(i.is_dir() or (i.external_attr >> 16) & 0o170000 == 0o120000 for i in infos):
             raise RecordingError('Unexpected frame archive entry', 'invalid_response')
-        with tempfile.TemporaryDirectory(prefix='.' + target.name + '-', dir=target.parent) as temporary:
+        from .utils.paths import temporary_staging_dir
+        with temporary_staging_dir(target.parent, prefix='.' + target.name + '-') as temporary:
             stage = Path(temporary)
             for entry in entries:
                 info = bundle.getinfo(entry['image'])

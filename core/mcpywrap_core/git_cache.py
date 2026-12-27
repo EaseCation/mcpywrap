@@ -8,7 +8,6 @@ from pathlib import Path
 import re
 import sys
 import tarfile
-import tempfile
 import time
 
 from .source_files import _git, _relative, digest, long_path, windows_checkout_digest
@@ -99,7 +98,8 @@ def fetch_snapshot(url, ref):
     with _source_lock(base / 'locks' / (origin + '.lock')):
         if re.fullmatch('[0-9a-f]{40}', ref) and (snapshots / ref).exists():
             return _verified(snapshots / ref, url, ref), ref
-        with tempfile.TemporaryDirectory(prefix='fetch-', dir=snapshots) as temporary:
+        from .utils.paths import temporary_staging_dir
+        with temporary_staging_dir(snapshots, prefix='fetch-') as temporary:
             stage = Path(temporary)
             repo, package = stage / 'repo', stage / 'snapshot'
             content = package / 'content'
@@ -141,9 +141,18 @@ def fetch_archive(url, ref, repo):
     _git('init', '--bare', repo)
     (repo / 'info').mkdir(exist_ok=True)
     (repo / 'info' / 'attributes').write_bytes(b'* -text -eol -filter -ident -working-tree-encoding\n')
-    _git('-C', repo, 'fetch', '--depth=1', '--no-tags', url, ref)
-    commit = _git('-C', repo, 'rev-parse', 'FETCH_HEAD^{commit}').decode().strip()
-    return commit, _git('-C', repo, 'archive', '--format=tar', commit)
+    try:
+        _git('-C', repo, 'fetch', '--depth=1', '--no-tags', url, ref)
+        commit = _git('-C', repo, 'rev-parse', 'FETCH_HEAD^{commit}').decode().strip()
+        return commit, _git('-C', repo, 'archive', '--format=tar', commit)
+    finally:
+        # Git creates read-only object files in this disposable bare repo.
+        # Restore deletability without changing the inherited directory ACLs.
+        if os.name == 'nt':
+            import stat
+            for item in (repo / 'objects').rglob('*'):
+                if item.is_file() and not item.is_symlink() and not os.access(item, os.W_OK):
+                    item.chmod(stat.S_IWRITE)
 
 
 def read_snapshot(url, commit, expected=None):

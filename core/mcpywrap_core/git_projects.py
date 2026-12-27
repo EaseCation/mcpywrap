@@ -168,7 +168,8 @@ def prepare_graph(root, config=None, migrate_windows_lock=False, *, purpose="run
             child = {'name': path.name, 'git': entry['git'], 'rev': commit,
                      'subdir': path.relative_to(source_root).as_posix(), 'kind': 'auto'}
             children.append(visit(child, (source, commit)))
-        with tempfile.TemporaryDirectory(prefix='register-', dir=registered) as temporary:
+        from .utils.paths import temporary_staging_dir
+        with temporary_staging_dir(registered, prefix='register-') as temporary:
             stage = Path(temporary) / 'project'
             stage.mkdir()
             if kind == 'addon':

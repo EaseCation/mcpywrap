@@ -467,15 +467,26 @@ class ScriptTests(unittest.TestCase):
 
     def test_calling_process_killed_supervisor_reclaims_child(self):
         self.configure("import os,time\nfrom pathlib import Path\nPath('child.pid').write_text(str(os.getpid()))\ntime.sleep(60)\n")
-        code="import sys\nfrom mcpywrap_core.project_scripts import operation\nwith operation(sys.argv[1],task='assets'): pass\n"
+        code="import os,sys\nfrom mcpywrap_core.project_scripts import operation\nprint(os.getpid(), flush=True)\nwith operation(sys.argv[1],task='assets'): pass\n"
         env=dict(os.environ,PYTHONPATH=str(Path(__file__).resolve().parents[1]),PYTHONDONTWRITEBYTECODE='1')
-        p=subprocess.Popen([sys.executable,'-c',code,str(self.project)],env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        import psutil
+        p = subprocess.Popen([sys.executable, '-c', code, str(self.project)], env=env,
+                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        self.addCleanup(p.stdout.close)
         self.addCleanup(lambda: p.kill() if p.poll() is None else None)
+        # 终止实际调用者，避免只结束 Windows 虚拟环境的转发进程。
+        pid = int(p.stdout.readline())
+        caller = p
+        if pid != p.pid:
+            child = psutil.Process(pid)
+            self.assertEqual(child.ppid(), p.pid)
+            caller = child
         deadline=time.monotonic()+8
         while not (self.project/'child.pid').exists() and time.monotonic()<deadline:
             time.sleep(.05)
         self.assertTrue((self.project/'child.pid').exists())
-        p.kill();p.wait(timeout=5)
+        caller.kill()
+        p.wait(timeout=5)
         active=json.loads((self.project/'.mcpy/scripts/active.json').read_text(encoding='utf-8'))
         deadline=time.monotonic()+8
         state={}

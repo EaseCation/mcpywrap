@@ -65,7 +65,8 @@ def prepare_sync(root, config=None):
         key = identity(entry)
         installed = cache / key
         # 临时仓库不检出文件、不运行依赖代码、hooks 或安装脚本。
-        with tempfile.TemporaryDirectory(prefix='fetch-', dir=cache) as temporary:
+        from .utils.paths import temporary_staging_dir
+        with temporary_staging_dir(cache, prefix='fetch-') as temporary:
             temp = Path(temporary)
             from .git_cache import fetch_snapshot
             import shutil

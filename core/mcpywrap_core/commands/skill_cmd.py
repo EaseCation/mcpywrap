@@ -1,7 +1,6 @@
 """Install the same skill tree into any Agent's user-selected skill directory."""
 from pathlib import Path
 import shutil
-import tempfile
 import os
 import click
 from ..command_context import OperationCommand
@@ -22,7 +21,8 @@ def install(directory,replace):
     if target.exists() and not replace: raise ValueError('技能目录已存在；确认后使用 --replace')
     if target.exists() and not (target/'SKILL.md').is_file(): raise ValueError('目标不是已有技能目录，不覆盖')
     target.parent.mkdir(parents=True,exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix='.mcpy-skill-',dir=target.parent) as temp:
+    from ..utils.paths import temporary_staging_dir
+    with temporary_staging_dir(target.parent, prefix='.mcpy-skill-') as temp:
         stage=Path(temp)/'skill';shutil.copytree(source,stage,ignore=shutil.ignore_patterns('__pycache__','*.pyc'))
         previous=Path(temp)/'previous'
         if target.exists(): os.replace(target,previous)

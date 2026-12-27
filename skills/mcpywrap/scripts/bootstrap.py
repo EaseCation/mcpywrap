@@ -181,6 +181,9 @@ def main(argv=None):
                 if not (path/'pyproject.toml').is_file():
                     raise ValueError('EditablePath 缺少 pyproject.toml')
                 arguments += ['--editable', str(path)]
+                # 同一次解析安装桌面端和本地 Core，避免混用已发布的 Core。
+                if (path/'core'/'pyproject.toml').is_file():
+                    arguments += ['--with-editable', str(path/'core')]
             else:
                 arguments += ['mcpywrap'+('=='+args.version if args.version else '')]
             result = invoke(arguments, timeout=600)

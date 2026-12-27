@@ -259,6 +259,14 @@ def main():
             state.update(state='completed' if process.returncode == 0 else 'failed',
                          code=None if process.returncode == 0 else 'script_failed', exit_code=process.returncode)
             if descendants or remaining:
+                # 保存本任务Job成员的身份，便于区分真实后台工作与退出收尾；不记录命令行。
+                records = []
+                for pid in job.process_ids() if job else [r['pid'] for r in descendants]:
+                    try:
+                        records.append(identity(pid))
+                    except (psutil.NoSuchProcess, psutil.AccessDenied):
+                        pass
+                state['remaining_processes'] = records
                 state.update(state='failed', code='script_background_process', error='有限任务不能遗留后台进程')
     except BaseException as exc:
         state.update(state='failed', code='script_start_failed', error=str(exc))
