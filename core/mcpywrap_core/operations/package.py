@@ -1,6 +1,5 @@
 """One packaging pipeline for every frontend; no platform-specific assembly."""
 import os
-import tempfile
 import zipfile
 from pathlib import Path
 from ..dependencies import DependencyError, read_project
@@ -8,7 +7,7 @@ from ..builders.project_builder import AddonProjectBuilder, MapProjectBuilder
 from ..utils.paths import is_link
 
 
-def package_project(source, merge=False):
+def package_project(source, merge=False, target='default'):
     # 每次调用读取当前项目，避免 CLI 导入时的工作目录影响打包位置。
     source = Path(source).resolve()
     try:
@@ -24,6 +23,13 @@ def package_project(source, merge=False):
         project_type = config.get('tool', {}).get('mcpywrap', {}).get('project_type', 'addon')
         if project_type not in ('addon', 'map'):
             raise ValueError('当前仅支持 Addon 和 Map 项目的打包')
+        lobby = None
+        if target == 'lobby-map':
+            from ..lobby.config import parse_lobby
+            from ..delivery.lobby_map import LobbyMapBuilder
+            lobby = parse_lobby(source, config)
+            if is_link(source/'dist'):
+                raise ValueError('大厅地图发布目录不能是链接')
 
         from ..project_scripts import before, configured, validate_build, operation
         from ..consumer_prepare import PreparationPlan
@@ -33,12 +39,17 @@ def package_project(source, merge=False):
         with before(source, 'before_package', plan=plan) as scripts:
             dist = source / 'dist'
             dist.mkdir(exist_ok=True)
-            destination = dist / f'{name}-{version}.zip'
+            destination = dist / (f'{name}-map-{version}.zip' if lobby else f'{name}-{version}.zip')
             # 临时构建与 ZIP 独立于现有产物，全部成功后才替换同版本分发包。
-            with tempfile.TemporaryDirectory(prefix='_temp_package_', dir=dist) as temporary:
+            from ..utils.paths import temporary_staging_dir
+            with temporary_staging_dir(dist, prefix='_temp_package_') as temporary:
                 output = Path(temporary) / 'build'
-                builder = (AddonProjectBuilder(source, output, resolved=plan.manager) if project_type == 'addon'
-                           else MapProjectBuilder(source, output, merge, resolved=plan.manager))
+                if lobby:
+                    builder = LobbyMapBuilder(source, output, project_type, lobby, merge, plan.manager)
+                elif project_type == 'addon':
+                    builder = AddonProjectBuilder(source, output, resolved=plan.manager)
+                else:
+                    builder = MapProjectBuilder(source, output, merge, resolved=plan.manager)
                 success, error = builder.build()
                 if not success:
                     raise ValueError(f'构建失败: {error}')
@@ -47,33 +58,41 @@ def package_project(source, merge=False):
                 with operation(source, 'before_archive', lock_held=True, after_task=plan.check,
                                package_root=output) as finalizers:
                     scripts.extend(finalizers)
+                if is_link(output) or any(is_link(p) for p in output.rglob('*')):
+                    raise ValueError('压缩前处理不能在产物中引入目录或文件链接')
                 if identity != _package_manifests(output):
                     raise ValueError('压缩前处理不得修改包 manifest 或包身份')
-                if any(is_link(p) for p in output.rglob('*')):
-                    raise ValueError('压缩前处理不能在产物中引入目录或文件链接')
                 archive = Path(temporary) / 'package.zip'
-                with zipfile.ZipFile(archive, 'w', zipfile.ZIP_DEFLATED) as zipf:
-                    if project_type == 'addon':
-                        # 新构建器保留源包目录名；分发包仍遵循 PR 的 name_bp/name_rp 约定。
-                        for kind, suffix in (('behavior', 'bp'), ('resource', 'rp')):
-                            folder = getattr(builder.target_addon, kind + '_pack_dir')
-                            # 网易上传错误码24检查行为包entities目录；纯脚本Addon也保留
-                            # 空目录条目，不创建虚构实体，不修改项目源码或外层包名。
-                            if kind == 'behavior' and folder and Path(folder).is_dir():
-                                (Path(folder) / 'entities').mkdir(exist_ok=True)
-                            _zip_dir_keep_empty(zipf, folder, f'{name}_{suffix}')
-                    else:
-                        _zip_dir_keep_empty(zipf, output, '')
+                if lobby:
+                    report = builder.write_archive(archive)
+                else:
+                    from ..lobby.release import reject_overlay
+                    reject_overlay(output)
+                    _write_default(archive, output, builder, project_type, name)
                 os.replace(archive, destination)
     except (OSError, ValueError) as exc:
         from ..project_scripts import ScriptError
         from ..host import CapabilityUnavailable
-        if isinstance(exc, (ScriptError, CapabilityUnavailable)):
+        if isinstance(exc, (ScriptError, CapabilityUnavailable)) or (target == 'lobby-map' and getattr(exc, 'details', None)):
             raise
         label = '构建失败' if isinstance(exc, DependencyError) else '打包失败'
         raise ValueError(f'{label}: {exc}') from exc
 
-    return {'dependency_selection': (plan.manager or builder.manager).selection(), 'artifact': str(destination), **({'scripts': scripts} if scripts else {})}
+    return {'dependency_selection': (plan.manager or builder.manager).selection(), 'artifact': str(destination),
+            **({'scripts': scripts} if scripts else {}), **({'target': target, 'check': report} if lobby else {})}
+
+
+def _write_default(archive, output, builder, project_type, name):
+    with zipfile.ZipFile(archive, 'w', zipfile.ZIP_DEFLATED) as zipf:
+        if project_type == 'addon':
+            for kind, suffix in (('behavior', 'bp'), ('resource', 'rp')):
+                folder = getattr(builder.target_addon, kind + '_pack_dir')
+                # 网易上传错误码24检查行为包entities目录；纯脚本Addon也保留空目录。
+                if kind == 'behavior' and folder and Path(folder).is_dir():
+                    (Path(folder) / 'entities').mkdir(exist_ok=True)
+                _zip_dir_keep_empty(zipf, folder, f'{name}_{suffix}')
+        else:
+            _zip_dir_keep_empty(zipf, output, '')
 
 
 def _package_manifests(root):

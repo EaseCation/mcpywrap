@@ -19,6 +19,12 @@ def route(ctx):
         raise click.UsageError('此工作区已绑定 mcpy App；--local/其他远端与绑定冲突，请先 mcpy host disconnect。')
     operation = '.'.join(command)
     params = dict(ctx.params)
+    if operation == 'package' and params.get('target') == 'default':
+        params.pop('target')
+    if operation == 'check':
+        params = {key: value for key, value in params.items() if value is not None}
+        if params.get('artifact') and Path(params['artifact']).is_absolute():
+            raise click.UsageError('App 宿主的 --artifact 需要项目相对路径')
     if params.get('clients', 1) != 1 or params.get('group'):
         raise click.UsageError('此宿主仅支持作品内的单游戏实例')
     if params.pop('player_names', None):

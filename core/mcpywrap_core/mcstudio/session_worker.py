@@ -68,9 +68,15 @@ def run(project, session):
         debug_channel.start(process.pid)
         token = uuid.uuid4().hex
         control_server = RuntimeControlServer(debug_channel, token, project, session, mode=data.get('mode', 'local'))
-        control_server.start()
         from ..runtime.groups import is_local_guest
         guest = is_local_guest(project, data)
+        lobby = deployment.lobby if (data.get('launch') or {}).get('lobby') else None
+        if lobby:
+            control_server.lobby = lobby
+        if guest:
+            host = sessions.read(project, data['network']['local_host'])
+            control_server.lobby_guest = bool((host.get('launch') or {}).get('lobby'))
+        control_server.start()
         sessions.save(directory/'control.json', {'port': control_server.server_address[1],
                                                  'token': token,
                                                  'unified_input_worker': True,
@@ -96,7 +102,14 @@ def run(project, session):
                 if (data.get('control_state'), data.get('control_error')) != (state, error):
                     data.update(control_state=state, control_error=error)
                     changed = True
-            if data.get('world_ready') and not ready_recorded:
+            if lobby and data.get('world_ready'):
+                lobby.start(debug_channel)
+                if data.get('lobby') != lobby.summary:
+                    data['lobby'] = lobby.summary
+                    changed = True
+                if lobby.failure:
+                    raise lobby.failure
+            if data.get('world_ready') and not ready_recorded and (not lobby or lobby.verified):
                 from ..utils.locks import LockBusy
                 try:
                     if deployment:
@@ -125,6 +138,11 @@ def run(project, session):
         data.update(state='failed', **failure)
         from ..utils.console import echo
         echo(format_diagnostic(failure), err=True)
+        # 只记录调用位置，不输出局部变量或认证数据；未知启动错误也能定位。
+        if not getattr(exc, 'code', None):
+            import traceback
+            for frame in traceback.extract_tb(exc.__traceback__):
+                echo('  %s:%s in %s' % (frame.filename, frame.lineno, frame.name), err=True)
         from ..project_scripts import ScriptError
         if isinstance(exc, ScriptError):
             data['script_error'] = failure['details']
@@ -147,7 +165,8 @@ def run(project, session):
                     deployment.rollback(confirmed_exit=game_exited)
             except Exception as exc:
                 data.update(state='failed', error=str(exc), code='recovery_required')
-        if data.get('mode') == 'local' and not data.get('world_ready'):
+        if data.get('mode') == 'local' and (not data.get('world_ready') or
+                                            (data.get('lobby') and not ready_recorded)):
             from ..runtime.instances import mark
             try:
                 mark(data)
@@ -155,6 +174,8 @@ def run(project, session):
                 pass
         if guard:
             guard.close()
+        if data.get('lobby') and game_exited:
+            data['lobby'] = dict(data['lobby'], state=data['state'], transport='closed', players_bound=0)
         if backend and game_exited:
             try:
                 backend.finish(data)

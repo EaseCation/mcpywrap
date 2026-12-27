@@ -24,6 +24,7 @@ description: 使用 mcpywrap 管理《我的世界》中国版 Addon/地图、�
 |---|---|---|
 | 安装 CLI、检查环境、分清本机/远端 | [安装与路由](references/setup.md) | macOS 资源问题转平台页；Windows HTTP 服务转远程页 |
 | 新建项目、Mod/SDK、构建、打包、编辑器、PyPI 分发 | [项目工作流](references/project-workflow.md) | 涉及依赖或预处理时再读对应页 |
+| 检查大厅地图、发布 lobby-map、联调本地大厅订单和事件 | [大厅地图工作流](references/lobby-workflow.md) | 双人加入问题转双客户端联调页 |
 | 加 Python/本地/Git 依赖、QuMod、克隆恢复、升级回退 | [依赖与 QuMod](references/project-dependencies.md) | 无需先读启动或输入协议 |
 | 当前项目自己的脚本、手动任务和根 hooks | [项目脚本](references/project-scripts.md) | 要编写生成器时再读其样例 |
 | 使用框架处理本项目素材、准备环境或排错 | [消费者准备](references/consumer-prepare.md) | 添加或恢复依赖转依赖页；应用到游戏转本地生命周期页 |

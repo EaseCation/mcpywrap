@@ -9,7 +9,7 @@ COMMANDS = {
     name: (name + '_cmd', name + '_cmd') for name in
     ('host', 'skill', 'modsdk', 'init', 'add', 'remove', 'build', 'dev', 'package', 'publish',
      'mod', 'run', 'deps', 'connect', 'edit', 'ui', 'doctor', 'engine', 'sync', 'serve', 'record', 'script', 'deployment',
-     'profile', 'window')
+     'profile', 'window', 'check', 'lobby')
 }
 COMMANDS.update({name: ('session_cmd', name + '_cmd') for name in ('status', 'logs', 'stop', 'restart')})
 COMMANDS.update({name: ('runtime_cmd', name + '_cmd') for name in ('runtime', 'py', 'reload')})
@@ -27,6 +27,8 @@ class CommandGroup(OperationGroup):
         # Top-level help must work in the minimal core environment. Importing
         # every command here would eagerly load every optional desktop extra.
         summaries = {'build': '构建项目', 'package': '导出分发 ZIP', 'sync': '同步项目依赖',
+                     'check': '只读检查地图源码或分发 ZIP',
+                     'lobby': '控制本地大厅仿真',
                      'run': '运行项目', 'dev': '监控源码并构建', 'ui': '打开桌面项目界面'}
         hidden = {'py', 'reload', 'key', 'mouse', 'input-sequence'}
         rows = []

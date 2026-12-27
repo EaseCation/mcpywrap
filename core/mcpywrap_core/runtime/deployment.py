@@ -197,7 +197,7 @@ def matches_source(project, data):
         builder = runtime_builder(project, target)
         builder.initialize()
         record = storage.read(metadata_path(project, target), {})
-        return source_fingerprint(builder)[0] == record.get('fingerprint')
+        return source_fingerprint(builder)[0] == record.get('source_fingerprint', record.get('fingerprint'))
     except (OSError, ValueError):
         return False
 
@@ -233,7 +233,7 @@ class Deployment:
     def _save_journal(self):
         storage.write(self.journal_path, self.journal)
 
-    def recover(self):
+    def recover(self, *, confirmed_no_readers=False):
         self._validate_target()
         journal = storage.read(self.journal_path)
         if journal is None:
@@ -247,7 +247,7 @@ class Deployment:
             raise EngineError('上次启动的游戏仍在使用此部署。', 'deployment_in_use')
         if owner and occupancy.live({'worker': owner}):
             raise EngineError('此部署正在准备或等待世界就绪。', 'busy')
-        if journal['phase'] == 'spawning' and not process:
+        if journal['phase'] == 'spawning' and not process and not confirmed_no_readers:
             raise EngineError('上次启动在记录游戏身份前中断，请核对游戏进程后恢复。', 'recovery_required')
         # Only adopt a transaction after proving recovery is allowed. A caller's
         # exception cleanup must never roll back a transaction we just rejected.
@@ -257,14 +257,14 @@ class Deployment:
         else:
             self.rollback()
 
-    def preflight(self):
-        self.recover()
+    def preflight(self, *, confirmed_no_readers=False):
+        self.recover(confirmed_no_readers=confirmed_no_readers)
         previous = storage.read(self.record_path)
         changes = unexpected_changes(self.target, previous['files']) if previous else []
         if changes:
             raise _modified(self.target, changes, '退出相关游戏并检查运行目录。')
 
-    def prepare(self, session=None, allowed_sessions=()):
+    def prepare(self, session=None, allowed_sessions=(), *, lobby=None):
         self.preflight()
         plan = getattr(self, 'preparation_plan', None)
         if plan:
@@ -279,7 +279,7 @@ class Deployment:
         changes = unexpected_changes(self.target, previous['files']) if previous else []
         if changes:
             raise _modified(self.target, changes, '退出相关游戏并检查运行目录；不要清理其他项目的包。')
-        if previous and previous['fingerprint'] == fingerprint:
+        if not lobby and previous and previous['fingerprint'] == fingerprint:
             self.record = previous
             return self.builder.target_addon
         unauthorized = [data for data in using if data['session'] not in allowed_sessions]
@@ -301,6 +301,14 @@ class Deployment:
         if source_fingerprint(self.builder) != (fingerprint, structure):
             shutil.rmtree(directory)
             raise EngineError('装配期间源码发生变化，请重试。', 'source_changed')
+        if lobby:
+            from .lobby.overlay import apply_live
+            try:
+                overlay = apply_live(stage, lobby, fingerprint)
+            except (OSError, ValueError) as exc:
+                shutil.rmtree(directory)
+                code = str(exc).split()[0] if str(exc).startswith('lobby_') else 'lobby_bootstrap_failed'
+                raise EngineError(str(exc), code) from exc
         files = inventory(stage)
         if using:
             before_types = {name.rstrip('/'): name.endswith('/') for name in previous['files']}
@@ -317,6 +325,10 @@ class Deployment:
                         'owner': identity(os.getpid()), 'incremental': bool(using),
                         'had_target': self.target.exists(), 'applied': [], 'configs': [],
                         'published_files': files}
+        if lobby:
+            self.journal['lobby'] = True
+            self.record.update(source_fingerprint=fingerprint, overlay_fingerprint=overlay.overlay_fingerprint,
+                               fingerprint=overlay.fingerprint, entries=overlay.entries)
         self._save_journal()
         try:
             self.target.parent.mkdir(parents=True, exist_ok=True)
@@ -424,6 +436,11 @@ class Deployment:
 
     def commit(self):
         if self.journal:
+            if self.journal.get('lobby'):
+                # Keep the link and file preimages until confirmed process exit.
+                self.journal.update(phase='lobby_active', configs=[])
+                self._save_journal()
+                return
             self.journal['phase'] = 'committed'; self._save_journal()
             if self.journal.get('links'):
                 from ..mcstudio.deployment_links import ManagedLinks
@@ -451,6 +468,10 @@ class Deployment:
         if not confirmed_exit and self.journal.get('game') and occupancy.live({'game': self.journal['game']}):
             raise EngineError('游戏尚未退出，保留部署和恢复记录。', 'recovery_required')
         # Check every shared preimage before restoring any part of the launch.
+        if self.journal.get('lobby') and self.journal.get('phase') in ('published', 'spawning', 'spawned', 'lobby_active'):
+            changes = unexpected_changes(self.target, self.journal['published_files'])
+            if changes:
+                raise _modified(self.target, changes, '临时大厅副本被外部改写，保留恢复记录。')
         # A later editor/tool write is not part of this transaction to undo.
         for config in self.journal['configs']:
             current = storage.read(config['path'])
@@ -487,6 +508,7 @@ class Deployment:
                 manager.restore(journal)
         directory = Path(self.journal['directory'])
         backup = directory/'previous'
+        retired = directory/('failed-' + uuid.uuid4().hex)
         if self.journal.get('unchanged'):
             pass
         elif self.journal['incremental']:
@@ -509,10 +531,10 @@ class Deployment:
                 (self.target/name).mkdir(parents=True, exist_ok=True)
         elif backup.exists():
             if self.target.exists():
-                _replace_with_retry(self.target, directory/('failed-' + uuid.uuid4().hex))
+                _replace_with_retry(self.target, retired)
             _replace_with_retry(backup, self.target)
         elif not self.journal['had_target'] and self.target.exists():
-            _replace_with_retry(self.target, directory/('failed-' + uuid.uuid4().hex))
+            _replace_with_retry(self.target, retired)
         for config in reversed(self.journal['configs']):
             path = Path(config['path'])
             if config['old'] is None:
@@ -523,11 +545,19 @@ class Deployment:
             self.record_path.unlink(missing_ok=True)
         else:
             storage.write(self.record_path, self.journal['previous'])
+        if self.journal.get('lobby'):
+            from ..source_files import long_path
+            # Moving into transactions can put nested BP files past MAX_PATH.
+            retired_path = long_path(retired)
+            if retired_path.exists() and not unexpected_changes(retired_path, self.journal['published_files']):
+                shutil.rmtree(retired_path)
         self.journal_path.unlink(missing_ok=True)
         self.journal = None
 
 
 def refresh(project, data, allowed_sessions=None):
+    if (data.get('launch') or {}).get('lobby'):
+        raise EngineError('大厅运行副本需要重启后重新装配', 'restart_required')
     target = (data.get('deployment') or {}).get('path')
     if target is None and data.get('backend') == 'macos-arm64':
         target = Path(data['config_path']).parent/'assembled'

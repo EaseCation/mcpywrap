@@ -19,9 +19,14 @@ from ..utils.locks import directory_lock
 
 def run(project, *, new=False, listing=False, delete=None, force=False, clean_all=False,
         instance_prefix=None, no_gui=False, detach=False, mcs_auth=False, overrides=None,
-        auth_context=None, world_config=None, migration=None, background=False, player=None):
+        auth_context=None, world_config=None, migration=None, background=False, player=None, lobby=None):
     project = Path(project).resolve()
     config = read_project(project)
+    if lobby:
+        from .lobby.plan import load
+        if mcs_auth or auth_context or migration or listing or delete or clean_all:
+            raise EngineError('大厅仅支持本地离线启动', 'invalid_target')
+        load(project, lobby)
     if listing:
         return {'instances': instances.list_instances(project)}
     if delete or clean_all:
@@ -65,6 +70,9 @@ def run(project, *, new=False, listing=False, delete=None, force=False, clean_al
                         and r.get('level_id') == item['level_id']), None)
         if current:
             current = sessions.read(project, current['session'])
+            if lobby or (current.get('launch') or {}).get('lobby'):
+                from .lobby.plan import require_compatible
+                require_compatible(current, lobby)
             if current['state'] == 'starting':
                 current = sessions.wait_started(project, current['session'])
             if current['state'] != 'running':
@@ -91,7 +99,17 @@ def run(project, *, new=False, listing=False, delete=None, force=False, clean_al
             result['hint'] = '已复用运行中的世界；本次未重新准备或部署素材。应用素材修改请重启会话，或 stop 后重新 run。'
             return result
         recipe = storage.read(item['config_path'], {})
-        engine = discover_engines(project, overrides, recipe.get('version')).require_engine()
+        discovery = discover_engines(project, overrides, recipe.get('version'))
+        engine = discovery.require_engine()
+        if lobby and not engine.version.startswith('3.10.'):
+            from ..mcstudio.discovery import discovery_options
+            explicit = discovery_options(project, overrides)
+            compatible = [e for e in discovery.candidates if e.version.startswith('3.10.')]
+            if (recipe.get('version') or explicit.get('engine_version') or
+                    explicit.get('game_executable_path') or not compatible):
+                raise EngineError('大厅仿真需要指定 3.10 引擎', 'unsupported_engine')
+            from packaging.version import Version
+            engine = max(compatible, key=lambda e: Version(e.version))
         require_resources(engine)
         if mcs_auth and auth_context is None:
             from ..mcstudio.mcs_auth import acquire_identity
@@ -102,6 +120,7 @@ def run(project, *, new=False, listing=False, delete=None, force=False, clean_al
         data = sessions.start(project, item['config_path'], item['level_id'], overrides,
                               auth_context=auth_context, session_id=session, background=background,
                               launch={'engine': asdict(engine), 'world_settings': settings,
+                                      **({'lobby': lobby} if lobby else {}),
                                       **({'migration': migration} if migration else {}),
                                       **({'player': player} if player else {})})
     result = sessions.handoff(data)
@@ -140,7 +159,17 @@ def launch(data, receiver, auth_context=None):
         require_resources(engine)
         with deployment.lock():
             startup_hooks(data, deployment)
-            pack = deployment.prepare(session=data['session'])
+            lobby = plan.get('lobby')
+            if lobby:
+                from .lobby.bridge import LobbyBridge
+                bridge = guard.enter_context(LobbyBridge(project, data['session'], lobby, engine.version))
+                plan['lobby'] = dict(lobby, reset=False)
+                pack = deployment.prepare(session=data['session'], lobby=bridge.snapshot)
+                bridge.configure(deployment.record)
+                deployment.lobby = bridge
+                data['lobby'] = bridge.summary
+            else:
+                pack = deployment.prepare(session=data['session'])
             data['warnings'] = deployment.warnings
             deployment.begin_launch()
             data['deployment'] = reference(deployment.record)
@@ -148,6 +177,10 @@ def launch(data, receiver, auth_context=None):
             sessions.save(directory/'session.json', data)
             global_root = get_mcs_game_engine_netease_data_path() or str(world.parent.parent/'games/com.netease')
             packs = pack if isinstance(pack, list) else [pack]
+            if lobby:
+                from types import SimpleNamespace
+                companion = deployment.target/'behavior_packs'/bridge.snapshot['companion']
+                packs = [SimpleNamespace(behavior_pack_dir=str(companion), resource_pack_dir=None)] + packs
             data['global_root'] = str(global_root)
             links = deployment.publish_links(global_root, packs, data['session'], migration=migration)
             data['warnings'] = deployment.warnings
@@ -159,10 +192,12 @@ def launch(data, receiver, auth_context=None):
             package_name = config.get('project', {}).get('name', 'project')
             recipe = compose_cppconfig(config_path, engine.version, config.get('project', {}).get('name', '开发测试'),
                                        data['level_id'], engine.download_dir, package_name,
-                                       links['behavior'], links['resource'],
+                                       links['behavior'][1:] if lobby else links['behavior'], links['resource'],
                                        plan.get('world_settings') if not config_path.exists() else None)
             deployment.publish_config(config_path, recipe)
             runtime = for_saved_world(recipe, world/'level.dat')
+            if lobby:
+                runtime['world_info']['behavior_packs'] = links['behavior']
             data['world_name'] = runtime['world_info']['name']
             launch_path = directory/('auth.cppconfig' if auth_context else 'runtime.cppconfig')
             if auth_context:

@@ -7,7 +7,11 @@ from .host import HOST_API, HostServices, host_scope, current_host
 
 CORE_API = 1
 from .operations.project import OPTIONS
-OPERATIONS = ('resolve', 'build', 'package', 'sync', *OPTIONS)
+OPERATIONS = ('resolve', 'build', 'package', 'sync', 'check', *OPTIONS)
+_BOOLEAN = {'resolve': {'bundled_only'}, 'build': {'merge'}, 'package': {'merge'},
+            'sync': {'install', 'migrate_windows_lock', 'bundled_only'}, 'check': set()}
+_CHOICES = {'package': {'target': ('default', 'lobby-map')},
+            'check': {'target': ('lobby-map',), 'sdk': ('3.10',), 'artifact': None}}
 
 
 class Core:
@@ -16,16 +20,26 @@ class Core:
 
     def describe(self):
         return {'core_api': CORE_API, 'host_api': HOST_API, 'version': __version__,
-                'operations': list(OPERATIONS), 'capabilities': {**self.host.capabilities(), 'unbundled-dependencies': True}}
+                'operations': list(OPERATIONS), 'capabilities': {**self.host.capabilities(),
+                'unbundled-dependencies': True, 'package_targets': ['default', 'lobby-map'],
+                'check_profiles': ['netease-lobby-3.10']}}
 
     def execute(self, operation, project, **options):
         """Execute or raise the original structured error; never invoke another core."""
         if operation not in OPERATIONS:
             raise ValueError('未知工程操作：' + str(operation))
-        allowed = OPTIONS[operation] if operation in OPTIONS else {'resolve': {'bundled_only'}, 'build': {'merge'}, 'package': {'merge'},
-                   'sync': {'install', 'migrate_windows_lock', 'bundled_only'}}[operation]
-        if set(options) - allowed or (operation not in OPTIONS and any(type(value) is not bool for value in options.values())):
+        choices = _CHOICES.get(operation, {})
+        allowed = OPTIONS[operation] if operation in OPTIONS else _BOOLEAN[operation] | choices.keys()
+        if set(options) - allowed:
             raise ValueError('无效的工程操作参数')
+        if operation not in OPTIONS:
+            for name, value in options.items():
+                if name in choices:
+                    valid = isinstance(value, str) and bool(value) and (not choices[name] or value in choices[name])
+                else:
+                    valid = type(value) is bool
+                if not valid:
+                    raise ValueError('无效的工程操作参数：' + name)
         if operation in OPTIONS:
             for name,value in options.items():
                 valid = (type(value) is bool if name in ('effective', 'unbundled') else
@@ -55,6 +69,9 @@ class Core:
             elif operation == 'package':
                 from .operations.package import package_project
                 result = package_project(project, **options)
+            elif operation == 'check':
+                from .operations.check import check_project
+                result = check_project(project, **options)
             else:
                 from .operations.sync import sync_project
                 result = sync_project(project, **options)

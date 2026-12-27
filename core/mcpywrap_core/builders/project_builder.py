@@ -1,7 +1,6 @@
 """先校验依赖与输出位置，再组装项目。"""
 import os
 import shutil
-import tempfile
 import time
 from pathlib import Path
 from ..command_context import report_dependency_warnings, report_warning
@@ -10,7 +9,7 @@ from .AddonsPack import AddonsPack
 from .MapPack import MapPack
 from .assembly import assemble_addon, validate_target, is_within, pack_files, rebuild_file
 from ..code_libraries import prepare_libraries
-from ..utils.paths import is_link
+from ..utils.paths import is_link, staging_dir
 from .output_lock import locked_output
 
 
@@ -93,7 +92,7 @@ class AddonProjectBuilder:
             self.initialize()
             target = Path(self.target_dir)
             target.parent.mkdir(parents=True, exist_ok=True)
-            temporary = Path(tempfile.mkdtemp(prefix='.mcpy-build-', dir=target.parent))
+            temporary = staging_dir(target.parent, prefix='.mcpy-build-')
             backup = temporary / 'previous'
             installed = False
             try:
@@ -105,6 +104,9 @@ class AddonProjectBuilder:
                 from ..operations.input_snapshot import stable_inputs
                 with stable_inputs(self.dependency_manager):
                     assemble_addon(self.packs, staged_addon)
+                if self.purpose == 'release':
+                    from ..lobby.release import reject_overlay
+                    reject_overlay(stage)
                 if target.exists():
                     _replace_with_retry(target, backup)
                 try:
@@ -194,6 +196,9 @@ class MapProjectBuilder:
                     for extra in own[1:]:
                         shutil.copytree(extra, Path(getattr(target, kind + '_packs_dir')) / Path(extra).name)
             target.setup_world_packs_config()
+            if self.purpose == 'release':
+                from ..lobby.release import reject_overlay
+                reject_overlay(self.target_dir)
             return True, None
         except (DependencyError, OSError, ValueError) as exc:
             return False, str(exc)

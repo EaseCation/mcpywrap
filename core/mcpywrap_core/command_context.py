@@ -116,6 +116,20 @@ class OperationCommand(click.Command):
 
     def _invoke_operation(self, ctx):
         ctx.params.pop('json_output', None)
+        # Keep new options out of legacy App/remote run requests. A nested
+        # lobby status must never be routed as the top-level status command.
+        lobby = ctx.parent and ctx.parent.info_name == 'lobby'
+        if ctx.info_name == 'run':
+            keys = ('lobby_sim', 'lobby_uids', 'lobby_dir', 'lobby_reset')
+            if any(ctx.params.get(k) for k in keys):
+                lobby = True
+            else:
+                for key in keys:
+                    ctx.params.pop(key, None)
+        if lobby:
+            from .mobile_host import profiles
+            if remote_url() or profiles.select(project_dir()) is not None:
+                raise click.UsageError('大厅仿真仅用于本地 Windows 工程')
         if os.environ.get('_MCPY_SCRIPT_CHAIN') and ctx.info_name in ('run', 'build', 'package', 'dev', 'restart', 'edit', 'sync', 'add', 'remove'):
             from .project_scripts import reject_recursion
             reject_recursion()

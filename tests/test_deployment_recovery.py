@@ -288,6 +288,42 @@ class RecoveryTests(unittest.TestCase):
         )
         self.assertEqual(value["state"], "already_applied")
 
+    def test_confirmed_reverse_migration_changes_last_owner(self):
+        child, sid = self.split()
+        forward = preview(child, "migrate", self.project, sid, root=self.engine)
+        self.publish(child, migration={"from": str(self.project), "expect": forward["inspection_digest"]})
+        session = Path(".runtime/sessions") / sid / "session.json"
+        original = storage.read(child / session)
+        original.update(project=str(self.project), config_path=str(self.project / ".runtime/world.cppconfig"))
+        storage.write(self.project / session, original)
+        reverse = preview(self.project, "migrate", child, sid, root=self.engine)
+        self.assertTrue(reverse["can_apply"], reverse)
+        self.publish(migration={"from": str(child), "expect": reverse["inspection_digest"]})
+        self.publish()
+        self.assertEqual(len(storage.read(self.manager.ownership_path)["migrations"]), 2)
+        with self.assertRaises(EngineError) as error:
+            self.publish(child)
+        self.assertEqual(error.exception.code, "deployment_relocated")
+
+    def test_explicit_repair_of_interrupted_spawn_requires_no_readers(self):
+        deployment, _ = self.publish(transaction=True)
+        deployment.spawning()
+        deployment.journal["owner"] = None
+        deployment._save_journal()
+        self.manager.update(deployment.journal["id"], owner=None)
+        with self.assertRaises(EngineError) as error:
+            Deployment(self.project).recover()
+        self.assertEqual(error.exception.code, "recovery_required")
+        with patch("mcpywrap_core.runtime.deployment_inspection.process_blockers",
+                   return_value=[{"state": "active", "pid": 1}]):
+            blocked = preview(self.project, "repair", root=self.engine)
+            self.assertFalse(blocked["can_apply"])
+        plan = preview(self.project, "repair", root=self.engine)
+        self.assertTrue(plan["can_apply"], plan)
+        execute(self.project, "repair", expect=plan["plan_digest"], root=self.engine)
+        self.assertFalse(deployment.journal_path.exists())
+        self.assertFalse(self.manager.transaction_path(deployment.journal["id"]).exists())
+
     def test_migration_rollback_restores_links_receipts_and_relation(self):
         child, sid = self.split()
         old = {

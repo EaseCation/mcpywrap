@@ -192,6 +192,8 @@ def handoff(data):
               'window_title_hint': 'Minecraft', 'window_verified': False}
     if data.get('operation_id'):
         result['operation_id'] = data['operation_id']
+    if data.get('lobby'):
+        result['lobby'] = data['lobby']
     if data.get('dependency_selection'):
         result['dependency_selection'] = data['dependency_selection']
     if data.get('scripts'):

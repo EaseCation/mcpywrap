@@ -40,7 +40,7 @@ tests/                            跨平台、兼容、包归属与升级检查
 
 ## 同一 API 与宿主能力
 
-当前公共操作为 `resolve / build / package / sync`。现有 CLI 的 build/package/sync 调用它们；运行和调试模块保持原实现，尚未全部纳入该操作表。
+公共工程操作包括 `resolve / build / check / package / sync`。CLI 与宿主共用同一实现。大厅地图检查和发布目标的最小验证步骤见[联机地图工作流](lobby-workflow.md)。运行和调试模块仍由桌面后端按需加载。
 
 ```python
 from pathlib import Path

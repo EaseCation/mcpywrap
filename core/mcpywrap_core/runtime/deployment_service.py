@@ -276,7 +276,8 @@ def preview(
             alive = occupancy.live(
                 {"worker": value.get("owner"), "game": value.get("game")}
             )
-            unknown = value.get("state") == "spawning" and not value.get("game")
+            # 仅显式repair可在完整进程归属核验无阻塞且原owner已退出时恢复缺失PID的启动。
+            unknown = value.get("state") == "spawning" and not value.get("game") and bool(plan["blockers"])
             if action == "repair":
                 if alive or unknown:
                     recovery_issues.append(
@@ -590,7 +591,7 @@ def execute(
                         blockers=locked["blockers"],
                         issues=locked["issues"],
                     )
-                deployment.preflight()
+                deployment.preflight(confirmed_no_readers=action == "repair" and not locked["blockers"])
                 manager.recover()
                 for pending in value["pending"]:
                     if pending.get("legacy"):
@@ -605,7 +606,7 @@ def execute(
                                     "game": journal.get("game"),
                                 }
                             )
-                            or journal.get("state") == "spawning"
+                            or (journal.get("state") == "spawning" and action != "repair")
                         ):
                             raise EngineError(
                                 "事务仍在使用或游戏身份不明。", "recovery_required"

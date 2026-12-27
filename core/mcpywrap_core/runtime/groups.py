@@ -161,6 +161,8 @@ def status(project, group):
                     members.append(member)
                     continue
                 current = sessions.read(project, member['session'])
+                if current.get('lobby'):
+                    member['lobby'] = current['lobby']
                 member.update(state=current['state'], world_ready=current.get('world_ready', False),
                               game=current.get('game'), error=current.get('error'),
                               log_path=current.get('log_path'))
@@ -203,6 +205,7 @@ def status(project, group):
     if manual and state != 'exited' and record.get('source_matches') is False:
         instruction = ((instruction + ' ') if instruction else '') + '主机继续使用已加载版本；源码改动尚未应用，应用改动请重启联调组。'
     return {'ok': not record.get('error') and join_problem.get('state') != 'failed', 'group': group, 'session': members[0].get('session'),
+            **({'lobby': members[0]['lobby']} if 'lobby' in members[0] else {}),
             'kind': record['kind'], 'backend': record['backend'],
             'dependency_selection': members[0].get('dependency_selection') if record['kind'] == 'local' else None,
             'state': state, 'members': members, 'connection_verified': state == 'ready',
@@ -329,6 +332,9 @@ def _verify_once(record):
                 if result.get('error') == '已有游戏脚本正在执行':
                     raise ObservationBusy()
                 rosters = [result.get('value')] if result.get('state') == 'completed' else []
+                if record.get('recipe', {}).get('options', {}).get('lobby'):
+                    if names != [m['player']['user_name'] for m in record['members']]:
+                        return False
             else:
                 rosters = [value.get('player_names') for value in observations]
             # Actor IDs are scoped to each client: some servers map every
@@ -504,6 +510,8 @@ def start_local(project, backend, options, join_mode=None, players=None):
     # Start/reuse the host before creating a new group; failures remain normal
     # world failures and cannot leave a synthetic successful group behind.
     result = backend.run(project, **options)
+    if options.get('lobby'):
+        options['lobby'] = dict(options['lobby'], reset=False)
     created = [] if result.get('already_running') else [result['session']]
     with directory_lock(Path(project)/'.runtime/group-registry-lock'):
         existing = membership(project, result['session'])
@@ -738,4 +746,5 @@ def restart(project, *, session=None, group=None, migration=None):
     player = (data.get('launch') or {}).get('player')
     with window_size_scope(data.get('window_size')):
         return backend.run(project, instance_prefix=data['level_id'], overrides=data.get('engine_overrides'), detach=True,
+                           **({'lobby': data['launch']['lobby']} if (data.get('launch') or {}).get('lobby') else {}),
                            no_gui=True, background=data.get('background', False), **({'player': player} if player else {}))

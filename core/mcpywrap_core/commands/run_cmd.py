@@ -78,6 +78,10 @@ def take_world_options(arguments, cppconfig=None):
 @world_options
 @engine_options
 @window_options
+@click.option('--lobby-sim', is_flag=True, help='启用 Windows 3.10 本地大厅仿真')
+@click.option('--lobby-uid', 'lobby_uids', multiple=True, type=click.IntRange(1, 2**63-1))
+@click.option('--lobby-dir', help='项目内 .runtime/lobby-sim/ 下的环境目录')
+@click.option('--lobby-reset', is_flag=True, help='启动时重置所选仿真环境的存储和订单')
 @click.option("--no-gui", is_flag=True, help="不显示调试小窗；适用于 AI、脚本或纯终端操作")
 @click.option("--detach", is_flag=True, help="后台运行并返回游戏会话")
 @click.option('--mcs-auth', is_flag=True, help='本次单人测试或网络连接使用已登录的 MC Studio 身份')
@@ -96,7 +100,8 @@ def take_world_options(arguments, cppconfig=None):
 @size_option
 @click.option('--launch-timeout', cls=HostOption, type=click.IntRange(5,120), default=None, help='App 宿主进程/画中画确认等待秒数；不含世界加载')
 @click.argument('instance_prefix', required=False)
-def run_cmd(new, list, delete, force, clean_all, instance_prefix, no_gui, detach, mcs_auth=False, cppconfig=None, clients=1, background=None, launch_timeout=None, join_mode=None, player_names=(), window_size=None, **engine_overrides):
+def run_cmd(new, list, delete, force, clean_all, instance_prefix, no_gui, detach, mcs_auth=False, cppconfig=None, clients=1, background=None, launch_timeout=None, join_mode=None, player_names=(), window_size=None,
+            lobby_sim=False, lobby_uids=(), lobby_dir=None, lobby_reset=False, **engine_overrides):
     """游戏实例运行与管理
     
     可直接运行 'mcpy run' 启动最新实例，或使用选项管理实例。
@@ -133,6 +138,13 @@ def run_cmd(new, list, delete, force, clean_all, instance_prefix, no_gui, detach
     from ..engines.backend import get_backend
     from ..engines.host import EngineError
     backend = get_backend()
+    if (lobby_uids or lobby_dir or lobby_reset) and not lobby_sim:
+        raise click.UsageError('大厅选项需要 --lobby-sim')
+    if lobby_sim:
+        if backend.id != 'windows' or mcs_auth or list or delete or clean_all:
+            raise click.UsageError('--lobby-sim 仅支持 Windows 本地离线启动')
+        from ..runtime.lobby.plan import resolve
+        lobby, players = resolve(base_dir, clients, player_names, lobby_uids, lobby_dir, lobby_reset)
     from ..command_context import human_interaction
     from ..dependencies import read_project
     show_debug = (human_interaction() and not (no_gui or detach or list or delete or clean_all)
@@ -145,6 +157,8 @@ def run_cmd(new, list, delete, force, clean_all, instance_prefix, no_gui, detach
                    instance_prefix=instance_prefix, no_gui=True, detach=detach or show_debug,
                    mcs_auth=mcs_auth, overrides=engine_overrides, world_config=world_config,
                    background=resolve_background(background, no_gui=no_gui, detach=detach))
+    if lobby_sim:
+        options['lobby'] = lobby
     if players and clients == 1:
         options['player'] = players[0]
     def perform():

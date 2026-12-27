@@ -1,5 +1,6 @@
 """Session-owned Safaia script channel for the MC Studio game client."""
 import base64
+import binascii
 import json
 import re
 import socket
@@ -155,6 +156,7 @@ class SafaiaChannel:
         self.connected = threading.Event()
         self.changed = threading.Condition()
         self.serial = threading.Lock()
+        self._polling = self._foreground_waiting = False
         self.client = None
         self.pid = None
         self.pending = None
@@ -164,6 +166,10 @@ class SafaiaChannel:
         self.discovery = threading.Thread(target=self._discover, daemon=True)
 
     def start(self, pid):
+        if self.pid is not None:
+            if self.pid != pid:
+                raise ValueError('Safaia 通道已经绑定其他游戏进程')
+            return
         self.pid = pid
         self.thread.start()
         self.discovery.start()
@@ -242,19 +248,41 @@ class SafaiaChannel:
                         marker = self.pending['marker']
                         while '\n' in self.line_buffer:
                             line, self.line_buffer = self.line_buffer.split('\n', 1)
-                            position = line.find(marker)
-                            if position < 0:
-                                continue
-                            candidate = line[position + len(marker):].strip()
-                            if candidate and re.fullmatch(r'[A-Za-z0-9+/]+={0,2}', candidate):
-                                self.pending['result'] = candidate
-                                if self.pending.get('timed_out'):
-                                    self.pending = None
-                                self.changed.notify_all()
+                            if self._consume_reply(line, marker):
+                                break
+                        # Safaia的完整print回执可以独占一帧且没有换行；通过完整解码判断结束，
+                        # 不等待下一条游戏日志，也不放行尚未取得有效结果的请求。
+                        if self.pending and self.pending['result'] is None:
+                            self._consume_reply(self.line_buffer, marker)
             elif kind == 32:
                 break
 
-    def execute(self, code, side='client', timeout=12):
+    def _consume_reply(self, line, marker):
+        """在changed锁内只接纳带当前标记、完整Base64及JSON合同的回执。"""
+        position = line.find(marker)
+        if position < 0:
+            return False
+        suffix = line[position + len(marker):].strip()
+        match = re.match(r'([A-Za-z0-9+/]+={0,2})', suffix)
+        if not match:
+            return False
+        remainder = suffix[match.end():].lstrip()
+        if remainder and not remainder.startswith('['):
+            return False
+        candidate = match.group(1)
+        try:
+            decoded = json.loads(base64.b64decode(candidate, validate=True).decode('utf-8'))
+        except (binascii.Error, ValueError, UnicodeError):
+            return False
+        if not isinstance(decoded, dict) or not {'stdout', 'stderr', 'value', 'error'} <= decoded.keys():
+            return False
+        self.pending['result'] = candidate
+        if self.pending.get('timed_out'):
+            self.pending = None
+        self.changed.notify_all()
+        return True
+
+    def execute(self, code, side='client', timeout=12, *, background=False):
         if side not in ('client', 'server'):
             raise ValueError('执行侧必须为 client 或 server')
         if not isinstance(code, str) or not code.strip() or len(code.encode('utf-8')) > MAX_CODE:
@@ -264,8 +292,18 @@ class SafaiaChannel:
         if self.ready is not None and not self.ready():
             return {'state': 'unavailable', 'side': side, 'code': 'world_not_ready',
                     'error': '世界尚未就绪，请等待加载完成；此请求未发送到游戏'}
-        if not self.serial.acquire(blocking=False):
+        if background and self._foreground_waiting:
             raise ValueError('已有游戏脚本正在执行')
+        acquired = self.serial.acquire(blocking=False)
+        if not acquired and not background and self._polling:
+            self._foreground_waiting = True
+            try:
+                acquired = self.serial.acquire(timeout=.4)
+            finally:
+                self._foreground_waiting = False
+        if not acquired:
+            raise ValueError('已有游戏脚本正在执行')
+        self._polling = background
         try:
             if self.pending is not None:
                 raise ValueError('上一请求结果未知，等待其完成或重新启动会话')
@@ -285,7 +323,7 @@ class SafaiaChannel:
                     return {'state': 'unavailable', 'side': side, 'request_id': request_id,
                             'error': '游戏调试连接已断开'}
                 deadline = time.monotonic() + timeout
-                while self.pending['result'] is None and self.client and not self.stop_event.is_set():
+                while self.pending and self.pending['result'] is None and self.client and not self.stop_event.is_set():
                     remaining = deadline - time.monotonic()
                     if remaining <= 0:
                         break
@@ -310,6 +348,7 @@ class SafaiaChannel:
             return {'state': 'failed' if data.get('error') else 'completed',
                     'side': side, 'request_id': request_id, **data}
         finally:
+            self._polling = False
             self.serial.release()
 
     def close(self):
@@ -355,7 +394,13 @@ class _ControlHandler(socketserver.BaseRequestHandler):
                         raise ValueError('客机尚未确认加入指定主机，或请求了未支持的资源热更')
             if getattr(self.server.channel, 'joining', False) is True:
                 raise ValueError('客机正在自动加入，请等待连接校验完成后再执行调试操作。')
-            if request.get('action') == 'execute':
+            if request.get('action') == 'lobby' and getattr(self.server, 'lobby', None):
+                result = self.server.lobby.call(request['operation'], request['options'])
+            elif request.get('action') == 'lobby-poll' and getattr(self.server, 'lobby_guest', False):
+                from ..runtime.lobby.transport import script
+                result = self.server.channel.execute(script('client', request['packet']), 'client',
+                                                     timeout=2, background=True)
+            elif request.get('action') == 'execute':
                 options = {'condition': request['condition']} if request.get('condition') is not None else {}
                 if options and not hasattr(self.server.channel, 'submit'):
                     raise ValueError('此会话不支持客户端 Python 等待条件')
@@ -373,6 +418,8 @@ class _ControlHandler(socketserver.BaseRequestHandler):
                 else:
                     result = channel.request(request.get('request_id'), cancel=request['action'] == 'python-cancel')
             elif request.get('action') == 'reload':
+                if getattr(self.server, 'lobby', None) or getattr(self.server, 'lobby_guest', False):
+                    raise ValueError('仿真运行副本需要重启后重新装配')
                 from .hot_reload import reload_code
                 source = request.get('source')
                 source = base64.b64decode(source, validate=True) if source is not None else None

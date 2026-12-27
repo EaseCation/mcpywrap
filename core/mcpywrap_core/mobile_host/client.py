@@ -69,6 +69,9 @@ class Client:
         info = self.capabilities()
         if operation not in info.get('operations', []):
             raise RemoteError('宿主未提供能力：'+operation, 'capability_missing')
+        if operation == 'package' and parameters.get('target') == 'lobby-map':
+            if 'lobby-map' not in info.get('capabilities', info).get('package_targets', []):
+                raise RemoteError('宿主未声明 lobby-map 打包能力', 'capability_missing')
         if operation=='logs':
             requested=[key for key in ('contains','summary','since_ms','until_ms') if parameters.get(key) is not None and parameters.get(key) is not False]
             if any(key not in info.get('log_query',[]) for key in requested):

@@ -35,6 +35,31 @@ class RuntimeDebugTests(unittest.TestCase):
         result = channel.execute('1+1', timeout=0)
         self.assertEqual(channel.client.sendall.call_count, 1)
 
+    def test_prebound_channel_accepts_only_the_original_pid(self):
+        channel = SafaiaChannel(lambda _: None)
+        self.addCleanup(channel.close)
+        with patch.object(channel.thread, 'start') as listen, patch.object(channel.discovery, 'start') as discover:
+            channel.start(123)
+            channel.start(123)
+            with self.assertRaises(ValueError):
+                channel.start(124)
+            listen.assert_called_once()
+            discover.assert_called_once()
+
+    def test_reply_without_newline_requires_complete_json_and_current_marker(self):
+        channel = SafaiaChannel(lambda _: None)
+        self.addCleanup(channel.close)
+        marker = '__MCPY_RESULT_current__'
+        channel.pending = {'marker': marker, 'result': None}
+        reply = dict(stdout='', stderr='', value=42, error=None)
+        encoded = base64.b64encode(json.dumps(reply).encode()).decode()
+        with channel.changed:
+            for partial in ('previous' + encoded, marker + encoded[:-4], marker + 'e30='):
+                self.assertFalse(channel._consume_reply(partial, marker))
+                self.assertIsNone(channel.pending['result'])
+            self.assertTrue(channel._consume_reply(marker + encoded, marker))
+            self.assertEqual(channel.pending['result'], encoded)
+
     def test_discovery_queries_only_selected_process(self):
         from mcpywrap_core.mcstudio.runtime_debug import owned_udp_ports, owned_udp_endpoints
         sockets = [Mock(laddr=Mock(ip='127.0.0.1', port=26613)),

@@ -184,16 +184,38 @@ class ManagedLinks:
             registry, ownership = plan["registry"], plan["ownership"]
             old = registry["links"]
             wanted_ids = {k.split("/")[0] + "/" + e["uuid"] for k, e in desired.items()}
+            # 历史记录永久保留；迁回后须以每个包的最后一次迁移为准。
+            # 显式迁回仍必须匹配当前预检中、来自指定原项目的实际冲突包，
+            # 不能仅凭传入migration参数放宽自动占用保护。
+            moved_away = set()
+            latest_migration = {}
             for relation in ownership["migrations"]:
-                if project_key(relation["from"]) == project_key(
-                    self.project
-                ) and wanted_ids.intersection(relation["identities"]):
-                    raise EngineError(
-                        "此项目的包已迁移到：" + relation["to"],
-                        "deployment_relocated",
-                        "请从新项目入口运行；不会自动抢回已迁移包。",
-                        project=relation["to"],
-                    )
+                for identity in relation["identities"]:
+                    latest_migration[identity] = relation
+                    if project_key(relation["from"]) == project_key(self.project):
+                        moved_away.add(identity)
+            confirmed_returns = {
+                entry["kind"] + "_packs/" + entry["uuid"]
+                for entry in plan["conflicts"]
+                if migration
+                and entry.get("project")
+                and project_key(entry["project"]) == project_key(migration["from"])
+            }
+            for identity in sorted(wanted_ids.intersection(moved_away)):
+                relation = latest_migration[identity]
+                if project_key(relation["to"]) == project_key(self.project):
+                    continue
+                if (
+                    identity in confirmed_returns
+                    and project_key(relation["to"]) == project_key(migration["from"])
+                ):
+                    continue
+                raise EngineError(
+                    "此项目的包已迁移到：" + relation["to"],
+                    "deployment_relocated",
+                    "请从新项目入口运行；不会自动抢回已迁移包。",
+                    project=relation["to"],
+                )
             remove = {
                 key: value
                 for key, value in old.items()
